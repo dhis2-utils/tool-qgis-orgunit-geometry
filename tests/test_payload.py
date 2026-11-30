@@ -59,3 +59,8 @@ def test_build_rejects_null():
 def test_check_curved_rejected():
     geom = QgsGeometry.fromWkt("CURVEPOLYGON(CIRCULARSTRING(0 0, 1 1, 2 0, 1 -1, 0 0))")
     assert check_geometry(geom) == "curved geometry: convert to straight segments first"
+
+
+def test_check_rejects_invalid_when_served():
+    g = QgsGeometry.fromWkt("POLYGON((0 0, 2 0, 2 2, 1 0.000000004, 0 2, 0 0))")
+    assert check_geometry(g).startswith("becomes invalid when DHIS2 rounds it to 8 decimals")

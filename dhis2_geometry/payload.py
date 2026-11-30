@@ -8,6 +8,12 @@ from typing import Optional
 
 from qgis.core import Qgis, QgsGeometry, QgsWkbTypes
 
+from .prepare.measure import is_valid_served
+
+SERVED_INVALID_REASON = (
+    "becomes invalid when DHIS2 rounds it to 8 decimals: run Prepare geometry for upload"
+)
+
 
 
 @dataclass(frozen=True)
@@ -32,6 +38,8 @@ def check_geometry(geom: Optional[QgsGeometry]) -> Optional[str]:
     errors = geom.validateGeometry(Qgis.GeometryValidationEngine.Geos)
     if errors:
         return f"invalid geometry: {errors[0].what()}"
+    if not is_valid_served(geom):
+        return SERVED_INVALID_REASON
     return None
 
 
