@@ -80,33 +80,35 @@ def test_download_compare_dry_run_and_write(setup):
     statuses = {f["status"] for f in layer("OUTPUT").getFeatures()}
     assert statuses == {"matched"}
 
-    # Dry run of the unchanged layer: some downloaded polygons may be invalid
-    # (demo data), those are skipped locally; nothing may conflict on the server.
+    # Dry run of the whole unchanged layer: every row would update or is
+    # skipped locally (some demo polygons are invalid). Nothing is sent.
     result, layer = run(
         "uploadgeometry",
         {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "CODE_FIELD": "code", "LEVEL": LEVEL,
          "PARENT": "", "SELECTED_ONLY": False, "DRY_RUN": True, "OUTPUT": "TEMPORARY_OUTPUT"},
     )
-    rows = list(layer("OUTPUT").getFeatures())
-    assert not [r for r in rows if r["result"] == "conflict"]
-    assert result["UPDATED"] + result["IGNORED"] > 100
+    results = [r["result"] for r in layer("OUTPUT").getFeatures()]
+    assert set(results) <= {"would_update", "skipped"}
+    assert results.count("would_update") > 100
 
-    # Real write of one buffered chiefdom.
+    # Buffer one chiefdom and dry-run it: DHIS2 must be unchanged afterwards.
     target = next(f for f in features if f.geometry().isGeosValid())
     before_area = target.geometry().area()
     polys.startEditing()
     polys.changeGeometry(target.id(), target.geometry().buffer(0.001, 8))
     polys.commitChanges()
     polys.selectByIds([target.id()])
-    result, layer = run(
-        "uploadgeometry",
-        {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "CODE_FIELD": "code", "LEVEL": LEVEL,
-         "PARENT": "", "SELECTED_ONLY": True, "DRY_RUN": False, "OUTPUT": "TEMPORARY_OUTPUT"},
-    )
+    one = {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "CODE_FIELD": "code", "LEVEL": LEVEL,
+           "PARENT": "", "SELECTED_ONLY": True, "OUTPUT": "TEMPORARY_OUTPUT"}
+    result, layer = run("uploadgeometry", dict(one, DRY_RUN=True))
+    assert [r["result"] for r in layer("OUTPUT").getFeatures()] == ["would_update"]
+    request = QgsFeatureRequest().setFilterExpression(f"\"uid\" = '{target['uid']}'")
+    [unchanged] = list(download(cfg, parent=target["parent"]).getFeatures(request))
+    assert unchanged.geometry().area() == pytest.approx(before_area)
+
+    # Real write.
+    result, layer = run("uploadgeometry", dict(one, DRY_RUN=False))
     assert [r["result"] for r in layer("OUTPUT").getFeatures()] == ["ok"]
     assert result["UPDATED"] == 1
-
-    after = download(cfg, parent=target["parent"])
-    request = QgsFeatureRequest().setFilterExpression(f"\"uid\" = '{target['uid']}'")
-    [updated] = list(after.getFeatures(request))
+    [updated] = list(download(cfg, parent=target["parent"]).getFeatures(request))
     assert updated.geometry().area() > before_area

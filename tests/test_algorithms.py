@@ -197,7 +197,11 @@ def ok_report(updated=1, conflicts=None):
         "conflicts": conflicts or []}})
 
 
-def remote_abc(call):
+def remote_abc(call, no_access=()):
+    flt = call.param("filter")
+    if flt and flt[0].startswith("id:in:"):
+        ids = flt[0][len("id:in:["):-1].split(",")
+        return 200, {"organisationUnits": [{"id": i, "access": {"update": i not in no_access}} for i in ids]}
     if call.param("level"):
         return 200, {"organisationUnits": [ou("uA", "A", 3), ou("uB", "B", 3)]}
     return 200, {"organisationUnits": [ou("uC", "C", 2)]}
@@ -225,15 +229,15 @@ def test_upload_rejects_projected_crs_without_http(provider, pat_cfg, fake):
     assert fake.calls == []
 
 
-def test_upload_dry_run_default_and_payload(provider, pat_cfg, fake):
+def test_upload_payload_and_local_skips(provider, pat_cfg, fake):
     import json
 
     fake.responses[OU] = remote_abc
     fake.responses[POST_GEOM] = ok_report()
     layer = memory_layer("Polygon", [("A", SQ), ("B", BOWTIE), ("C", SQ)])
-    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    r = run("uploadgeometry", upload_params(pat_cfg, layer, DRY_RUN=False))
     [post] = posts(fake)
-    assert post.param("dryRun") == ["true"]
+    assert post.param("dryRun") == ["false"]
     assert post.param("geoJsonId") == ["true"]
     payload = json.loads(post.body)
     assert [f["id"] for f in payload["features"]] == ["uA"]
@@ -241,8 +245,6 @@ def test_upload_dry_run_default_and_payload(provider, pat_cfg, fake):
     assert rows["A"][0] == "ok"
     assert rows["B"][0] == "skipped" and rows["B"][2].startswith("invalid geometry")
     assert rows["C"] == ("skipped", None, "other_level")
-    assert r.result["DRY_RUN"] is True
-    assert any("DRY RUN" in line for line in r.log)
 
 
 def test_upload_point_layer_skipped(provider, pat_cfg, fake):
@@ -267,7 +269,7 @@ def test_upload_maps_conflicts(provider, pat_cfg, fake):
         updated=1, conflicts=[{"errorCode": "E7710", "value": "no access", "indexes": [0]}]
     )
     layer = memory_layer("Polygon", [("A", SQ), ("B", SQ)])
-    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    r = run("uploadgeometry", upload_params(pat_cfg, layer, DRY_RUN=False))
     rows = report_rows(r)
     assert rows["A"] == ("conflict", "E7710", "no access")
     assert rows["B"][0] == "ok"
@@ -287,8 +289,35 @@ def test_upload_null_geometry_skipped_not_sent(provider, pat_cfg, fake):
     fake.responses[OU] = remote_abc
     fake.responses[POST_GEOM] = ok_report()
     layer = memory_layer("Polygon", [("A", None), ("B", SQ)])
-    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    r = run("uploadgeometry", upload_params(pat_cfg, layer, DRY_RUN=False))
     import json
 
     assert [f["id"] for f in json.loads(posts(fake)[0].body)["features"]] == ["uB"]
     assert report_rows(r)["A"] == ("skipped", None, "null or empty geometry")
+
+
+def test_upload_dry_run_is_default_and_never_posts(provider, pat_cfg, fake):
+    # DHIS2 2.43's server-side dryRun=true writes the geometry (verified on
+    # 2.43.2.1), so a dry run must not POST at all.
+    fake.responses[OU] = remote_abc
+    fake.responses[POST_GEOM] = ok_report()
+    layer = memory_layer("Polygon", [("A", SQ), ("B", BOWTIE), ("C", SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    assert posts(fake) == []
+    rows = report_rows(r)
+    assert rows["A"] == ("would_update", None, None)
+    assert rows["B"][0] == "skipped"
+    assert rows["C"] == ("skipped", None, "other_level")
+    assert r.result["DRY_RUN"] is True
+    assert r.result["UPDATED"] == 0
+    assert any("DRY RUN" in line and "nothing was sent" in line for line in r.log)
+
+
+def test_upload_dry_run_reports_missing_update_access(provider, pat_cfg, fake):
+    fake.responses[OU] = lambda call: remote_abc(call, no_access=("uB",))
+    layer = memory_layer("Polygon", [("A", SQ), ("B", SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    assert posts(fake) == []
+    rows = report_rows(r)
+    assert rows["A"][0] == "would_update"
+    assert rows["B"] == ("no_access", None, "you have no update access to this org unit")

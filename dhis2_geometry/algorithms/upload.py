@@ -16,7 +16,7 @@ from qgis.core import (
 
 from ..codes import MATCHED, ONLY_DHIS2
 from ..payload import UploadItem, build_feature_collection, check_geometry
-from ..remote import compare_with_dhis2, read_local_features
+from ..remote import compare_with_dhis2, fetch_update_access, read_local_features
 from ..report import SKIPPED, ReportRow, parse_import_report
 from . import common
 from .compare import CODE_FIELD, INPUT, SELECTED_ONLY, add_layer_params, log_status_counts
@@ -24,6 +24,9 @@ from .compare import CODE_FIELD, INPUT, SELECTED_ONLY, add_layer_params, log_sta
 DRY_RUN = "DRY_RUN"
 OUTPUT = "OUTPUT"
 REQUIRED_CRS = "EPSG:4326"
+WOULD_UPDATE = "would_update"
+NO_ACCESS = "no_access"
+NO_ACCESS_MESSAGE = "you have no update access to this org unit"
 
 
 class UploadGeometryAlgorithm(QgsProcessingAlgorithm):
@@ -39,7 +42,8 @@ class UploadGeometryAlgorithm(QgsProcessingAlgorithm):
             "features (by code). Only 'matched' features with a valid, non-empty polygon are sent. "
             "The geometry is sent exactly as it is: the layer must already be in EPSG:4326, "
             "simplified, truncated and topology-fixed. Dry run is on by default: untick it to "
-            "write to DHIS2."
+            "write to DHIS2. The dry run is checked by the plugin and sends nothing: DHIS2 2.43's "
+            "own dry run writes data, so it is not used."
         )
 
     def createInstance(self):  # noqa: N802
@@ -103,15 +107,30 @@ class UploadGeometryAlgorithm(QgsProcessingAlgorithm):
         result = {"IMPORTED": 0, "UPDATED": 0, "IGNORED": 0, "SKIPPED": skipped, DRY_RUN: dry_run}
         if not items:
             feedback.pushInfo("Nothing to upload: 0 matched features passed the checks")
+        elif dry_run:
+            # DHIS2 2.43's server-side dryRun=true still writes the geometry, so
+            # a dry run never POSTs: it checks update access instead.
+            with common.dhis2_errors():
+                access = fetch_update_access(client, [i.uid for i in items])
+            would = 0
+            for fid, item in zip(item_fids, items):
+                if access.get(item.uid):
+                    rows[fid] = ReportRow(item.code, WOULD_UPDATE, None, None)
+                    would += 1
+                else:
+                    rows[fid] = ReportRow(item.code, NO_ACCESS, None, NO_ACCESS_MESSAGE)
+            feedback.pushInfo(
+                f"DRY RUN: nothing was sent to DHIS2. {would} org units would be updated, "
+                f"{len(items) - would} without update access, {skipped} skipped. "
+                "Checks done locally (DHIS2 2.43's own dry run writes data, so it is not used)."
+            )
         else:
             body = build_feature_collection(items)
-            feedback.pushInfo(
-                f"Sending {len(items)} geometries ({len(body) / 1e6:.1f} MB), dryRun={str(dry_run).lower()}"
-            )
+            feedback.pushInfo(f"Sending {len(items)} geometries ({len(body) / 1e6:.1f} MB)")
             with common.dhis2_errors():
                 response = client.post_geojson(
                     "/api/organisationUnits/geometry",
-                    [("geoJsonId", "true"), ("dryRun", str(dry_run).lower())],
+                    [("geoJsonId", "true"), ("dryRun", "false")],
                     body,
                 )
             summary = parse_import_report(response, [i.code for i in items])
@@ -120,11 +139,10 @@ class UploadGeometryAlgorithm(QgsProcessingAlgorithm):
             for message in summary.global_conflicts:
                 feedback.reportError(message)
             result.update(IMPORTED=summary.imported, UPDATED=summary.updated, IGNORED=summary.ignored)
-            counts = f"{summary.updated} updated, {summary.imported} imported, {summary.ignored} ignored"
-            if dry_run:
-                feedback.pushInfo(f"DRY RUN: nothing was written to DHIS2 (would be: {counts})")
-            else:
-                feedback.pushInfo(f"Geometry WRITTEN to DHIS2: {counts}")
+            feedback.pushInfo(
+                f"Geometry WRITTEN to DHIS2: {summary.updated} updated, "
+                f"{summary.imported} imported, {summary.ignored} ignored"
+            )
 
         fields = QgsFields()
         for name in ("code", "result", "error_code", "message"):

@@ -61,3 +61,18 @@ def read_local_features(layer, code_field: str, selected_only: bool) -> list:
             code = None
         out.append(LocalFeature(f.id(), code))
     return out
+
+
+def fetch_update_access(client, uids: list) -> dict:
+    """uid -> whether the current user may update that org unit (the same
+    check DHIS2 applies to each feature of a geometry import)."""
+    access = {}
+    for i in range(0, len(uids), CODE_BATCH):
+        batch = ",".join(uids[i : i + CODE_BATCH])
+        resp = client.get_json(
+            OU_PATH,
+            [("filter", f"id:in:[{batch}]"), ("fields", "id,access[update]"), ("paging", "false")],
+        )
+        for ou in resp.get("organisationUnits", []):
+            access[ou["id"]] = bool((ou.get("access") or {}).get("update"))
+    return access
