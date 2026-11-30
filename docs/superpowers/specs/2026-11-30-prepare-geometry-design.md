@@ -66,8 +66,9 @@ and uploads it without other GIS steps.
 ## Anti-goals (a failure even if it "works")
 
 - **Silently losing anything**: a feature, a polygon part (island), or area. Every loss is
-  measured and reported; the GRASS min-area trap (default 0.0001 sq deg dropped 67 of 237 GADM
-  parts) is never active.
+  measured and reported; GRASS import settings are set explicitly (min area 0, no snapping).
+  *(Correction: an earlier draft said the min-area default would drop 67 GADM island parts; its
+  unit is square metres, so the default is harmless.)*
 - **Output that is valid in QGIS but invalid in DHIS2's output** (8-decimal rounding).
 - **Simplifying each polygon on its own** (opens gaps and overlaps along every border: 233
   overlapping pairs and 502 gaps on GADM at 55 m).
@@ -85,7 +86,7 @@ and uploads it without other GIS steps.
   cos(latitude)).
 - GRASS `v.generalize` (QGIS Processing, `grass:v.generalize`) settings that must be forced:
   threshold in degrees (default 1.0 = 1 degree), `GRASS_MIN_AREA_PARAMETER` 0 (default 0.0001
-  sq deg), `GRASS_SNAP_TOLERANCE_PARAMETER` -1, type boundary + area, output type area. GRASS
+  m², harmless, set for clarity), `GRASS_SNAP_TOLERANCE_PARAMETER` -1, type boundary + area, output type area. GRASS
   writes each polygon part as its own feature: the original features must be restored by
   dissolving on a key field added before simplification.
 - Topology-aware simplification only keeps borders shared where neighbours already share them
@@ -226,7 +227,7 @@ DHIS2 rounds it to 8 decimals: run Prepare geometry for upload".
   if validity alone is enough).
 - Exact field names and the plain-language log text.
 - Tests: unit tests in the qgis/qgis:3.44 image (it includes GRASS and `grass:v.generalize`,
-  verified), using small synthetic fixtures for each trap (an island below 0.0001 sq deg, a
+  verified), using small synthetic fixtures for each trap (a small island, a
   polygon that snapping makes invalid, a polygon valid at full precision and invalid at 8
   decimals, shared-border neighbours, an invalid input polygon). *(Planner's call:)* the
   real-sized test reuses the existing integration setup (the Sierra Leone demo level 3 from a

@@ -125,7 +125,7 @@ Fixture for "valid now, invalid as served" (use in both test files):
   - `grass_available() -> bool` (`QgsApplication.processingRegistry().algorithmById("grass:v.generalize") is not None`)
   - `simplify(geoms: dict, tolerance_deg: float, context=None, feedback=None) -> dict` (same keys, simplified multipolygons). Builds a memory layer with one string field `prep_key` (the key as text), runs `grass:v.generalize` with the Global Constraints settings, output to a temporary GeoPackage, then `native:dissolve` on `prep_key` (GRASS writes one feature per part), and returns `{key: geometry}` mapped back through `prep_key`. Keys whose features GRASS dropped map to an empty `QgsGeometry()` (the pipeline reports them).
 - [ ] **Step 1: Write failing tests** (all skip if `not grass_available()`; the image has GRASS):
-  - `test_small_island_survives`: a feature with a main square and an island 0.005° × 0.005° (2.5e-5 sq deg, below the 1e-4 GRASS default) → output has 2 parts.
+  - `test_small_island_survives`: a feature with a main square and an island 0.005° × 0.005° (about 0.3 km²; correction: the GRASS min-area default is 0.0001 m², not square degrees, so this guards against part loss in general rather than that default) → output has 2 parts.
   - `test_shared_border_stays_shared`: two neighbours sharing a zig-zag border with 50 vertices at 0.0001° amplitude, tolerance 0.0005 → `topology.overlaps(out) == []` and `topology.gaps(out) == []`, and vertex count dropped.
   - `test_existing_overlap_not_grown`: two features overlapping by a 0.01° strip → after simplify, `overlaps` has 1 pair and its area is within 10% of before.
   - `test_keys_preserved`: keys `1`, `"a"`, `"OU_1"` all come back.

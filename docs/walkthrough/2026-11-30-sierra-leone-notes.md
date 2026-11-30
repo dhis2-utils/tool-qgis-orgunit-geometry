@@ -271,14 +271,14 @@ are written to `walkthrough-data/walkthrough.gpkg`; the project is saved after e
   Output `gadm_s1_input`.
 
 **Step 2: topology-aware simplification, GRASS `v.generalize`** (Processing Toolbox → GRASS).
-Settings (three defaults are dangerous in EPSG:4326, where map units are degrees):
+Settings (the tolerance default is dangerous in EPSG:4326, where map units are degrees):
 
 | parameter | value | default and why it matters |
 |---|---|---|
 | Input feature type | boundary, area | default also includes line (harmless) |
 | Generalization algorithm | douglas | |
 | Maximal tolerance value | **0.0005** (~55 m) | **default 1.0 = 1 degree ≈ 110 km**: chiefdoms collapse |
-| v.in.ogr min area (advanced) | **0** | **default 0.0001 sq deg ≈ 1.2 km²**: silently drops every smaller polygon part; on GADM that is 67 of 237 parts (17.8 km² of islands, 16 chiefdoms) |
+| v.in.ogr min area (advanced) | 0 | default 0.0001 is in **square metres** (v.in.ogr docs), so it drops nothing real. *Correction:* an earlier version of these notes said it was square degrees and would drop 67 of 237 GADM parts; that was computed, not run, and is wrong. A GRASS run with the default kept a 0.3 km² island. |
 | v.in.ogr snap tolerance | -1 (no snap) | default |
 | v.out.ogr output type | area | |
 
