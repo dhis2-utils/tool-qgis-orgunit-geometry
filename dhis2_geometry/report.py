@@ -6,6 +6,8 @@ from typing import Optional
 OK = "ok"
 CONFLICT = "conflict"
 SKIPPED = "skipped"
+UNKNOWN = "unknown"
+UNKNOWN_MESSAGE = "DHIS2 reported an error for the whole import; see the log"
 
 
 @dataclass(frozen=True)
@@ -45,18 +47,24 @@ def parse_import_report(response: dict, sent_codes: list) -> ImportSummary:
                 hits.setdefault(i, (code, value))
             else:
                 global_conflicts.append(f"{code}: {value} (feature index {i})")
-    rows = []
-    for i, sent in enumerate(sent_codes):
-        if i in hits:
-            rows.append(ReportRow(sent, CONFLICT, hits[i][0], hits[i][1]))
-        else:
-            rows.append(ReportRow(sent, OK, None, None))
-    return ImportSummary(
+    summary = ImportSummary(
         status=str(report.get("status", "")),
         imported=int(counts.get("imported", 0)),
         updated=int(counts.get("updated", 0)),
         ignored=int(counts.get("ignored", 0)),
         deleted=int(counts.get("deleted", 0)),
-        rows=rows,
         global_conflicts=global_conflicts,
     )
+    # Every sent feature is counted exactly once (updated, imported or
+    # ignored). If not, or if the whole import failed, a feature without its
+    # own conflict cannot be reported as ok.
+    accounted = summary.imported + summary.updated + summary.ignored == len(sent_codes)
+    uncertain = bool(global_conflicts) or not accounted
+    for i, sent in enumerate(sent_codes):
+        if i in hits:
+            summary.rows.append(ReportRow(sent, CONFLICT, hits[i][0], hits[i][1]))
+        elif uncertain:
+            summary.rows.append(ReportRow(sent, UNKNOWN, None, UNKNOWN_MESSAGE))
+        else:
+            summary.rows.append(ReportRow(sent, OK, None, None))
+    return summary

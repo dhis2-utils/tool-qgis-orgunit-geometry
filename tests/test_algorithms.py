@@ -233,9 +233,10 @@ BOWTIE = "POLYGON((0 0, 1 1, 1 0, 0 1, 0 0))"
 
 
 def ok_report(updated=1, conflicts=None):
+    ignored = sum(len(c.get("indexes", [])) for c in conflicts or [])
     return (200, {"httpStatus": "OK", "status": "OK", "response": {
         "status": "OK" if not conflicts else "WARNING",
-        "importCount": {"imported": 0, "updated": updated, "ignored": 0, "deleted": 0},
+        "importCount": {"imported": 0, "updated": updated, "ignored": ignored, "deleted": 0},
         "conflicts": conflicts or []}})
 
 
