@@ -32,9 +32,9 @@ simplify or repair. What you upload is exactly what is in your layer.
 
 | Tool | What it does |
 |---|---|
-| **Download org units** | Current DHIS2 geometry for one level (optionally under parent UIDs), in EPSG:4326, with `uid`, `code`, `name`, `level`, `parent`, `has_geometry`. Points go to a separate output. |
+| **Download org units** | Current DHIS2 geometry for one level (optionally under parent org unit UIDs, which must exist and sit above that level), in EPSG:4326, with `uid`, `code`, `name`, `level`, `parent`, `has_geometry`. Points go to a separate output. |
 | **Compare codes** | Matches your layer's code field against DHIS2 at that level. Status per row: `matched`, `only_local`, `other_level`, `duplicate_local`, `no_code`, `only_dhis2`. |
-| **Upload geometry** | Sends the geometry of `matched` features with a valid polygon. **Dry run is on by default**; untick it to write. Returns a report per code with DHIS2's error codes (E7705-E7712). |
+| **Upload geometry** | Sends the geometry of `matched` features with a valid polygon. **Dry run is on by default** and sends nothing: the plugin checks codes, geometry and your update access itself, because DHIS2 2.43's own dry run writes data. Untick it to write. Returns a report per code (`would_update`, `no_access`, `skipped`, `ok`, `conflict` with DHIS2 error codes E7705-E7712, or `unknown` if the import failed as a whole). |
 
 Only `matched` features are ever sent. A code that belongs to an org unit at
 another level (`other_level`) is never uploaded. Org units without a matching

@@ -77,7 +77,13 @@ Download:
 Upload:
 - `POST /api/organisationUnits/geometry`, body a GeoJSON FeatureCollection,
   `Content-Type: application/geo+json`.
-- Params used: `geoJsonId=true` (feature `id` = org unit UID), `dryRun=true|false`.
+- Params used: `geoJsonId=true` (feature `id` = org unit UID), `dryRun=false`.
+- **DHIS2 2.43's `dryRun=true` writes the geometry anyway** (verified on
+  2.43.2.1, 2026-11-30: the managed entity is changed before the dry-run
+  check and flushed on commit, and `lastUpdated` is not touched). The
+  plugin therefore never uses the server dry run: its dry run is done
+  client-side (codes, geometry checks, `access[update]` per unit) and sends
+  nothing.
   `async` stays false for this iteration (see "left to the builder").
   *Planner's call:* matching is by code in the plugin, but the payload carries
   the UID that the comparison resolved, not the code. This rules out any write
@@ -200,7 +206,8 @@ Steps:
    `properties` = the code (as a string, for readability only), plus the
    geometry. Never emit a null geometry. Promote everything to MultiPolygon or keep
    the type as-is: builder's call, as long as DHIS2 maps render it.
-5. POST with `dryRun` as chosen. Map server conflicts back to codes using the
+5. Dry run: check `access[update]` for each UID and report `would_update`
+   or `no_access`; send nothing. Real run: POST with `dryRun=false`. Map server conflicts back to codes using the
    conflict's feature index (conflicts carry it).
 6. If not dry run, say clearly in the log that geometry was written and how
    many units were updated.
