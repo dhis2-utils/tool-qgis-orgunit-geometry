@@ -142,16 +142,58 @@ def test_download_splits_polygons_and_points(provider, pat_cfg, fake):
     assert geojson_call.param("parent") == []
 
 
+PARENT_1 = "ImspTQPwCqd"
+PARENT_2 = "O6uvpzGd5pu"
+
+
+def download_params(cfg, parent):
+    return {"DHIS2_URL": "https://x", "AUTHCFG": cfg, "LEVEL": 3, "PARENT": parent,
+            "INCLUDE_EMPTY": True, "OUTPUT": "TEMPORARY_OUTPUT", "OUTPUT_POINTS": "TEMPORARY_OUTPUT"}
+
+
+def known_parents(fake, levels):
+    for uid, level in levels.items():
+        fake.responses[("GET", f"/api/organisationUnits/{uid}")] = (200, {"id": uid, "level": level})
+
+
 def test_download_passes_parents(provider, pat_cfg, fake):
     fake.responses[OU_GEOJSON] = (200, {"type": "FeatureCollection", "features": []})
     fake.responses[OU] = (200, {"organisationUnits": []})
-    run(
-        "downloadorgunits",
-        {"DHIS2_URL": "https://x", "AUTHCFG": pat_cfg, "LEVEL": 3, "PARENT": "P1, P2",
-         "INCLUDE_EMPTY": True, "OUTPUT": "TEMPORARY_OUTPUT", "OUTPUT_POINTS": "TEMPORARY_OUTPUT"},
-    )
+    known_parents(fake, {PARENT_1: 1, PARENT_2: 2})
+    run("downloadorgunits", download_params(pat_cfg, f"{PARENT_1}, {PARENT_2}"))
     geojson_call = [c for c in fake.calls if c.path == OU_GEOJSON[1]][0]
-    assert geojson_call.param("parent") == ["P1", "P2"]
+    assert geojson_call.param("parent") == [PARENT_1, PARENT_2]
+    list_filters = [c.param("filter") for c in fake.calls if c.path == OU[1]]
+    assert list_filters == [[f"path:like:/{PARENT_1}"], [f"path:like:/{PARENT_2}"]]
+
+
+@pytest.mark.parametrize("bad", ["Q", "ImspTQPwCq", "ImspTQPwCqd/", "1mspTQPwCqd"])
+def test_parent_must_be_a_uid(provider, pat_cfg, fake, bad):
+    fake.responses[OU_GEOJSON] = (200, {"type": "FeatureCollection", "features": []})
+    with pytest.raises(QgsProcessingException, match="not a valid org unit UID"):
+        run("downloadorgunits", download_params(pat_cfg, bad))
+    assert not [c for c in fake.calls if c.path.startswith("/api/organisationUnits")]
+
+
+def test_unknown_parent_fails(provider, pat_cfg, fake):
+    fake.responses[OU_GEOJSON] = (200, {"type": "FeatureCollection", "features": []})
+    with pytest.raises(QgsProcessingException, match="XXXXXXXXXXX.*not found"):
+        run("downloadorgunits", download_params(pat_cfg, "XXXXXXXXXXX"))
+    assert not [c for c in fake.calls if c.path == OU_GEOJSON[1]]
+
+
+def test_parent_at_or_below_level_fails(provider, pat_cfg, fake):
+    known_parents(fake, {PARENT_1: 3})
+    with pytest.raises(QgsProcessingException, match="level 3"):
+        run("downloadorgunits", download_params(pat_cfg, PARENT_1))
+
+
+def test_upload_scoped_to_valid_parent_only(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_abc
+    layer = memory_layer("Polygon", [("A", SQ)])
+    with pytest.raises(QgsProcessingException, match="not a valid org unit UID"):
+        run("uploadgeometry", upload_params(pat_cfg, layer, PARENT="Q", DRY_RUN=False))
+    assert posts(fake) == []
 
 
 def test_download_rejects_242(provider, pat_cfg, fake):

@@ -71,7 +71,7 @@ class CompareCodesAlgorithm(QgsProcessingAlgorithm):
         layer = self.parameterAsVectorLayer(parameters, INPUT, context)
         code_field = self.parameterAsString(parameters, CODE_FIELD, context)
         selected = self.parameterAsBool(parameters, SELECTED_ONLY, context)
-        level, parents = common.scope(self, parameters, context)
+        level, parents = common.scope(self, parameters, context, client)
 
         local = read_local_features(layer, code_field, selected)
         with common.dhis2_errors():

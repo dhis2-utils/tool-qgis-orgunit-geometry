@@ -65,7 +65,7 @@ class DownloadOrgUnitsAlgorithm(QgsProcessingAlgorithm):
 
     def processAlgorithm(self, parameters, context, feedback):  # noqa: N802
         client = common.make_client(self, parameters, context, feedback)
-        level, parents = common.scope(self, parameters, context)
+        level, parents = common.scope(self, parameters, context, client)
         include_empty = self.parameterAsBool(parameters, INCLUDE_EMPTY, context)
         crs = QgsCoordinateReferenceSystem("EPSG:4326")
         fields = _fields()
@@ -127,7 +127,7 @@ class DownloadOrgUnitsAlgorithm(QgsProcessingAlgorithm):
             return client.get_json("/api/organisationUnits", base).get("organisationUnits", [])
         units = {}
         for p in parents:
-            resp = client.get_json("/api/organisationUnits", base + [("filter", f"path:like:{p}")])
+            resp = client.get_json("/api/organisationUnits", base + [("filter", f"path:like:/{p}")])
             for ou in resp.get("organisationUnits", []):
                 units.setdefault(ou["id"], ou)
         return list(units.values())

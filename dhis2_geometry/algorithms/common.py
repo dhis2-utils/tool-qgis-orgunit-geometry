@@ -1,5 +1,6 @@
 """Parameters and helpers shared by the DHIS2 algorithms."""
 
+import re
 from contextlib import contextmanager
 
 from qgis.core import (
@@ -12,7 +13,7 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QMetaType
 
 from ..auth import read_pat
-from ..client import Dhis2Client, Dhis2Error, QgsTransport
+from ..client import Dhis2Client, Dhis2Error, Dhis2HttpError, QgsTransport
 
 # Tests set this to a FakeTransport; None means real QGIS networking.
 TRANSPORT_OVERRIDE = None
@@ -45,15 +46,36 @@ def add_scope_params(alg):
     )
 
 
+UID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9]{10}$")
+
+
 def parse_parents(text: str) -> list:
     return [p.strip() for p in (text or "").split(",") if p.strip()]
 
 
-def scope(alg, parameters, context):
-    return (
-        alg.parameterAsInt(parameters, LEVEL, context),
-        parse_parents(alg.parameterAsString(parameters, PARENT, context)),
-    )
+def scope(alg, parameters, context, client):
+    """(level, parent UIDs). Each parent must be an existing org unit above
+    the level: DHIS2 treats an unknown parent as "everything", and a partial
+    UID would match many paths, which would widen what gets written."""
+    level = alg.parameterAsInt(parameters, LEVEL, context)
+    parents = parse_parents(alg.parameterAsString(parameters, PARENT, context))
+    for uid in parents:
+        if not UID_PATTERN.match(uid):
+            raise QgsProcessingException(f"Parent '{uid}' is not a valid org unit UID (11 characters).")
+    for uid in parents:
+        try:
+            unit = client.get_json(f"/api/organisationUnits/{uid}", {"fields": "id,level"})
+        except Dhis2HttpError as exc:
+            if exc.status == 404:
+                raise QgsProcessingException(f"Parent org unit {uid} was not found in DHIS2.") from exc
+            raise QgsProcessingException(str(exc)) from exc
+        except Dhis2Error as exc:
+            raise QgsProcessingException(str(exc)) from exc
+        if int(unit.get("level", 0)) >= level:
+            raise QgsProcessingException(
+                f"Parent org unit {uid} is at level {unit.get('level')}; it must be above level {level}."
+            )
+    return level, parents
 
 
 def field(name: str, kind: str) -> QgsField:

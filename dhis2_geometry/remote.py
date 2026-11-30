@@ -24,7 +24,7 @@ def fetch_level_units(client, level: int, parents: list) -> list:
         return _units(client.get_json(OU_PATH, base))
     seen = {}
     for parent in parents:
-        for u in _units(client.get_json(OU_PATH, base + [("filter", f"path:like:{parent}")])):
+        for u in _units(client.get_json(OU_PATH, base + [("filter", f"path:like:/{parent}")])):
             seen.setdefault(u.uid, u)
     return list(seen.values())
 

@@ -29,7 +29,7 @@ def test_level_request_params_and_parent_filter():
     assert call.param("level") == ["3"]
     assert call.param("paging") == ["false"]
     assert call.param("fields") == ["id,code,name,level"]
-    assert call.param("filter") == ["path:like:ImspTQPwCqd"]
+    assert call.param("filter") == ["path:like:/ImspTQPwCqd"]
     assert [u.code for u in units] == ["A"]
 
 

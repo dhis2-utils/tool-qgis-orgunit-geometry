@@ -72,9 +72,9 @@ class UploadGeometryAlgorithm(QgsProcessingAlgorithm):
         dry_run = self.parameterAsBool(parameters, DRY_RUN, context)
         code_field = self.parameterAsString(parameters, CODE_FIELD, context)
         selected = self.parameterAsBool(parameters, SELECTED_ONLY, context)
-        level, parents = common.scope(self, parameters, context)
 
         client = common.make_client(self, parameters, context, feedback)
+        level, parents = common.scope(self, parameters, context, client)
         local = read_local_features(layer, code_field, selected)
         with common.dhis2_errors():
             compared = compare_with_dhis2(client, local, level, parents)
