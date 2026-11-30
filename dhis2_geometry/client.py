@@ -103,23 +103,41 @@ class QgsTransport:
         self.feedback = feedback
 
     def request(self, method, url, headers, body, timeout_ms):
-        from qgis.core import QgsBlockingNetworkRequest
+        from qgis.core import QgsBlockingNetworkRequest, QgsNetworkAccessManager
         from qgis.PyQt.QtCore import QUrl
-        from qgis.PyQt.QtNetwork import QNetworkRequest
+        from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
 
         req = QNetworkRequest(QUrl(url))
         for name, value in headers.items():
             req.setRawHeader(name.encode("utf-8"), value.encode("utf-8"))
         req.setTransferTimeout(timeout_ms)
         blocking = QgsBlockingNetworkRequest()
-        if method == "GET":
-            blocking.get(req, True, self.feedback)
-        elif method == "POST":
-            blocking.post(req, body or b"", True, self.feedback)
-        else:
-            raise ValueError(f"unsupported method {method}")
+        # QGIS aborts every request after its global network timeout (60 s by
+        # default), whatever the request asks for. Raise it for this request
+        # and restore it: setTimeout() is persisted in the QGIS settings.
+        original_timeout = QgsNetworkAccessManager.timeout()
+        QgsNetworkAccessManager.setTimeout(timeout_ms)
+        try:
+            if method == "GET":
+                blocking.get(req, True, self.feedback)
+            elif method == "POST":
+                blocking.post(req, body or b"", True, self.feedback)
+            else:
+                raise ValueError(f"unsupported method {method}")
+        finally:
+            QgsNetworkAccessManager.setTimeout(original_timeout)
         reply = blocking.reply()
         status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
         if status is None:
-            raise Dhis2Error(f"Could not reach DHIS2 at {url}: {blocking.errorMessage()}")
+            if reply.error() == QNetworkReply.OperationCanceledError:
+                reason = f"the request timed out after {timeout_ms // 1000} s or was cancelled"
+            else:
+                reason = blocking.errorMessage() or reply.errorString() or f"network error {reply.error()}"
+            message = f"No response from DHIS2 at {url}: {reason}."
+            if method == "POST":
+                message += (
+                    " The upload may still have completed on the server: download the org "
+                    "units to check before uploading again."
+                )
+            raise Dhis2Error(message)
         return int(status), bytes(reply.content())
