@@ -73,6 +73,9 @@ class LogFeedback(QgsProcessingFeedback):
     def pushInfo(self, info):  # noqa: N802
         self.log.append(info)
 
+    def pushWarning(self, warning):  # noqa: N802
+        self.log.append(warning)
+
     def reportError(self, error, fatalError=False):  # noqa: N802
         self.log.append(error)
 
@@ -216,11 +219,11 @@ def test_compare_outputs_table(provider, pat_cfg, fake):
     layer = memory_layer("Polygon", [("A", None), ("C", None), (None, None)])
     r = run(
         "comparecodes",
-        {"DHIS2_URL": "https://x", "AUTHCFG": pat_cfg, "INPUT": layer, "CODE_FIELD": "CODE",
+        {"DHIS2_URL": "https://x", "AUTHCFG": pat_cfg, "INPUT": layer, "MATCH_FIELD": "CODE",
          "LEVEL": 3, "PARENT": "", "SELECTED_ONLY": False, "OUTPUT": "TEMPORARY_OUTPUT"},
     )
     table = r.layer("OUTPUT")
-    statuses = sorted((f["code"] or "", f["status"]) for f in table.getFeatures())
+    statuses = sorted((f["match_value"] or "", f["status"]) for f in table.getFeatures())
     assert statuses == [("", "no_code"), ("A", "matched"), ("C", "other_level"), ("E", "only_dhis2")]
     assert any("matched: 1" in line for line in r.log)
 
@@ -240,25 +243,30 @@ def ok_report(updated=1, conflicts=None):
         "conflicts": conflicts or []}})
 
 
+UNITS = {"uA": ("A", 3), "uB": ("B", 3), "uC": ("C", 2)}
+
+
 def remote_abc(call, no_access=()):
     flt = call.param("filter")
     if flt and flt[0].startswith("id:in:"):
         ids = flt[0][len("id:in:["):-1].split(",")
-        return 200, {"organisationUnits": [{"id": i, "access": {"update": i not in no_access}} for i in ids]}
+        if "access" in call.param("fields")[0]:
+            return 200, {"organisationUnits": [{"id": i, "access": {"update": i not in no_access}} for i in ids]}
+        return 200, {"organisationUnits": [ou(i, *UNITS[i]) for i in ids if i in UNITS]}
     if call.param("level"):
         return 200, {"organisationUnits": [ou("uA", "A", 3), ou("uB", "B", 3)]}
     return 200, {"organisationUnits": [ou("uC", "C", 2)]}
 
 
 def upload_params(cfg, layer, **extra):
-    params = {"DHIS2_URL": "https://x", "AUTHCFG": cfg, "INPUT": layer, "CODE_FIELD": "CODE",
+    params = {"DHIS2_URL": "https://x", "AUTHCFG": cfg, "INPUT": layer, "MATCH_FIELD": "CODE",
               "LEVEL": 3, "PARENT": "", "OUTPUT": "TEMPORARY_OUTPUT"}
     params.update(extra)
     return params
 
 
 def report_rows(r):
-    return {f["code"]: (f["result"], f["error_code"], f["message"]) for f in r.layer("OUTPUT").getFeatures()}
+    return {f["match_value"]: (f["result"], f["error_code"], f["message"]) for f in r.layer("OUTPUT").getFeatures()}
 
 
 def posts(fake):
@@ -364,3 +372,59 @@ def test_upload_dry_run_reports_missing_update_access(provider, pat_cfg, fake):
     rows = report_rows(r)
     assert rows["A"][0] == "would_update"
     assert rows["B"] == ("no_access", None, "you have no update access to this org unit")
+
+
+
+# ---- Match by UID -------------------------------------------------------
+
+UID_A = "uAaaaaaaaaa"
+UID_C = "uCccccccccc"
+
+
+def remote_real_uids(call):
+    flt = call.param("filter")
+    if call.param("level"):
+        return 200, {"organisationUnits": [ou(UID_A, "A", 3)]}
+    if flt and flt[0].startswith("id:in:") and "access" not in call.param("fields")[0]:
+        return 200, {"organisationUnits": [ou(UID_C, "C", 2)]}
+    return remote_abc(call)
+
+
+def test_compare_match_by_uid(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_real_uids
+    layer = memory_layer("Polygon", [(UID_A, None), (UID_C, None)])
+    r = run(
+        "comparecodes",
+        {"DHIS2_URL": "https://x", "AUTHCFG": pat_cfg, "INPUT": layer, "MATCH_FIELD": "CODE",
+         "MATCH_BY": 1, "LEVEL": 3, "PARENT": "", "SELECTED_ONLY": False, "OUTPUT": "TEMPORARY_OUTPUT"},
+    )
+    rows = {f["match_value"]: (f["status"], f["dhis2_code"]) for f in r.layer("OUTPUT").getFeatures()}
+    assert rows[UID_A] == ("matched", "A")
+    assert rows[UID_C] == ("other_level", "C")
+
+
+def test_upload_match_by_uid_payload(provider, pat_cfg, fake):
+    import json
+
+    fake.responses[OU] = remote_real_uids
+    fake.responses[POST_GEOM] = ok_report()
+    layer = memory_layer("Polygon", [(UID_A, SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer, MATCH_BY=1, DRY_RUN=False))
+    [feature] = json.loads(posts(fake)[0].body)["features"]
+    assert feature["id"] == UID_A
+    assert feature["properties"] == {"code": "A"}
+    assert report_rows(r)[UID_A][0] == "ok"
+
+
+def test_match_by_uid_rejects_values_that_are_not_uids(provider, pat_cfg, fake):
+    layer = memory_layer("Polygon", [("OU_197397", SQ)])
+    with pytest.raises(QgsProcessingException, match="OU_197397.*not a DHIS2 UID"):
+        run("uploadgeometry", upload_params(pat_cfg, layer, MATCH_BY=1, DRY_RUN=False))
+    assert not [c for c in fake.calls if c.path.startswith("/api/organisationUnits")]
+
+
+def test_code_mode_hints_when_field_holds_uids(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_abc
+    layer = memory_layer("Polygon", [(UID_A, SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    assert any("looks like it holds UIDs" in line for line in r.log)

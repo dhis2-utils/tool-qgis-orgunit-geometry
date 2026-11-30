@@ -12,7 +12,7 @@ UNKNOWN_MESSAGE = "DHIS2 reported an error for the whole import; see the log"
 
 @dataclass(frozen=True)
 class ReportRow:
-    code: str
+    value: str
     result: str
     error_code: Optional[str]
     message: Optional[str]

@@ -1,7 +1,7 @@
 # DHIS2 Org Unit Geometry (QGIS plugin)
 
 Processing tools to replace the geometry of DHIS2 organisation units from a
-cleaned QGIS layer, matched by org unit **code**.
+cleaned QGIS layer, matched by org unit **code** or **UID**.
 
 - QGIS **3.44 LTR** or newer
 - DHIS2 **2.43** only
@@ -33,8 +33,17 @@ simplify or repair. What you upload is exactly what is in your layer.
 | Tool | What it does |
 |---|---|
 | **Download org units** | Current DHIS2 geometry for one level (optionally under parent org unit UIDs, which must exist and sit above that level), in EPSG:4326, with `uid`, `code`, `name`, `level`, `parent`, `has_geometry`. Points go to a separate output. |
-| **Compare codes** | Matches your layer's code field against DHIS2 at that level. Status per row: `matched`, `only_local`, `other_level`, `duplicate_local`, `no_code`, `only_dhis2`. |
+| **Compare codes** | Matches a field of your layer against DHIS2 at that level. Set *Layer field to match on* and *This field holds DHIS2* (`Code` or `UID`). Status per row: `matched`, `only_local`, `other_level`, `duplicate_local`, `no_code`, `only_dhis2`. |
 | **Upload geometry** | Sends the geometry of `matched` features with a valid polygon. **Dry run is on by default** and sends nothing: the plugin checks codes, geometry and your update access itself, because DHIS2 2.43's own dry run writes data. Untick it to write. Returns a report per code (`would_update`, `no_access`, `skipped`, `ok`, `conflict` with DHIS2 error codes E7705-E7712, or `unknown` if the import failed as a whole). |
+
+### Code or UID?
+
+- A new shapefile with only codes: field `CODE`, holds `Code`.
+- A layer from *Download org units* that you fixed: field `uid`, holds `UID`.
+
+Either way the plugin looks the value up in DHIS2 and sends the org unit's
+UID, so the level and parent checks always apply. If nothing matches and your
+field looks like it holds UIDs, the log suggests switching to `UID`.
 
 Only `matched` features are ever sent. A code that belongs to an org unit at
 another level (`other_level`) is never uploaded. Org units without a matching

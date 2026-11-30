@@ -74,17 +74,25 @@ def test_download_compare_dry_run_and_write(setup):
 
     _, layer = run(
         "comparecodes",
-        {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "CODE_FIELD": "code", "LEVEL": LEVEL,
+        {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "MATCH_FIELD": "code", "LEVEL": LEVEL,
          "PARENT": "", "SELECTED_ONLY": False, "OUTPUT": "TEMPORARY_OUTPUT"},
     )
     statuses = {f["status"] for f in layer("OUTPUT").getFeatures()}
     assert statuses == {"matched"}
 
+    # The same layer matched by its uid field.
+    _, layer = run(
+        "comparecodes",
+        {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "MATCH_FIELD": "uid", "MATCH_BY": 1,
+         "LEVEL": LEVEL, "PARENT": "", "SELECTED_ONLY": False, "OUTPUT": "TEMPORARY_OUTPUT"},
+    )
+    assert {f["status"] for f in layer("OUTPUT").getFeatures()} == {"matched"}
+
     # Dry run of the whole unchanged layer: every row would update or is
     # skipped locally (some demo polygons are invalid). Nothing is sent.
     result, layer = run(
         "uploadgeometry",
-        {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "CODE_FIELD": "code", "LEVEL": LEVEL,
+        {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "MATCH_FIELD": "code", "LEVEL": LEVEL,
          "PARENT": "", "SELECTED_ONLY": False, "DRY_RUN": True, "OUTPUT": "TEMPORARY_OUTPUT"},
     )
     results = [r["result"] for r in layer("OUTPUT").getFeatures()]
@@ -98,7 +106,7 @@ def test_download_compare_dry_run_and_write(setup):
     polys.changeGeometry(target.id(), target.geometry().buffer(0.001, 8))
     polys.commitChanges()
     polys.selectByIds([target.id()])
-    one = {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "CODE_FIELD": "code", "LEVEL": LEVEL,
+    one = {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": polys, "MATCH_FIELD": "code", "LEVEL": LEVEL,
            "PARENT": "", "SELECTED_ONLY": True, "OUTPUT": "TEMPORARY_OUTPUT"}
     result, layer = run("uploadgeometry", dict(one, DRY_RUN=True))
     assert [r["result"] for r in layer("OUTPUT").getFeatures()] == ["would_update"]

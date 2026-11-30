@@ -29,26 +29,29 @@ def fetch_level_units(client, level: int, parents: list) -> list:
     return list(seen.values())
 
 
-def fetch_units_by_code(client, codes: set) -> list:
-    """Units anywhere in the hierarchy with one of `codes`."""
-    plain = sorted(c for c in codes if "," not in c and "]" not in c)
-    awkward = sorted(c for c in codes if c not in plain)
+def fetch_units_by(client, prop: str, values: set) -> list:
+    """Units anywhere in the hierarchy whose `prop` ("code" or "id") is one
+    of `values`."""
+    plain = sorted(v for v in values if "," not in v and "]" not in v)
+    awkward = sorted(v for v in values if v not in plain)
     base = [("fields", FIELDS), ("paging", "false")]
     units = []
     for i in range(0, len(plain), CODE_BATCH):
         batch = ",".join(plain[i : i + CODE_BATCH])
-        units += _units(client.get_json(OU_PATH, base + [("filter", f"code:in:[{batch}]")]))
-    for code in awkward:
-        units += _units(client.get_json(OU_PATH, base + [("filter", f"code:eq:{code}")]))
+        units += _units(client.get_json(OU_PATH, base + [("filter", f"{prop}:in:[{batch}]")]))
+    for value in awkward:
+        units += _units(client.get_json(OU_PATH, base + [("filter", f"{prop}:eq:{value}")]))
     return units
 
 
-def compare_with_dhis2(client, local: list, level: int, parents: list) -> list:
+def compare_with_dhis2(client, local: list, level: int, parents: list, match_by: str = "code") -> list:
+    """match_by: "code" or "uid" (what the local values hold)."""
+    key, prop = ("uid", "id") if match_by == "uid" else ("code", "code")
     at_level = fetch_level_units(client, level, parents)
-    known = {u.code for u in at_level}
-    missing = {f.code for f in local if f.code is not None and f.code not in known}
-    others = [u for u in fetch_units_by_code(client, missing) if u.level != level] if missing else []
-    return compare(local, at_level + others, level)
+    known = {getattr(u, key) for u in at_level}
+    missing = {f.value for f in local if f.value is not None and f.value not in known}
+    others = [u for u in fetch_units_by(client, prop, missing) if u.level != level] if missing else []
+    return compare(local, at_level + others, level, key=key)
 
 
 def read_local_features(layer, code_field: str, selected_only: bool) -> list:
@@ -56,10 +59,10 @@ def read_local_features(layer, code_field: str, selected_only: bool) -> list:
     out = []
     for f in features:
         try:
-            code = normalize_code(f[code_field])
+            value = normalize_code(f[code_field])
         except ValueError:
-            code = None
-        out.append(LocalFeature(f.id(), code))
+            value = None
+        out.append(LocalFeature(f.id(), value))
     return out
 
 

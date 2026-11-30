@@ -1,5 +1,6 @@
-"""Org unit code normalisation and local-vs-DHIS2 comparison."""
+"""Identifier normalisation and local-vs-DHIS2 comparison (by code or UID)."""
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -12,11 +13,17 @@ ONLY_DHIS2 = "only_dhis2"
 DUPLICATE_LOCAL = "duplicate_local"
 NO_CODE = "no_code"
 
+UID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9]{10}$")
+
+
+def looks_like_uid(value) -> bool:
+    return isinstance(value, str) and bool(UID_PATTERN.match(value))
+
 
 @dataclass(frozen=True)
 class LocalFeature:
     fid: int
-    code: Optional[str]
+    value: Optional[str]
 
 
 @dataclass(frozen=True)
@@ -29,10 +36,11 @@ class RemoteUnit:
 
 @dataclass(frozen=True)
 class CompareRow:
-    code: Optional[str]
+    value: Optional[str]
     status: str
     local_fid: Optional[int]
     dhis2_uid: Optional[str]
+    dhis2_code: Optional[str]
     dhis2_name: Optional[str]
     dhis2_level: Optional[int]
 
@@ -60,36 +68,40 @@ def normalize_code(value) -> Optional[str]:
     return text or None
 
 
-def compare(local: list, remote: list, level: int) -> list:
+def compare(local: list, remote: list, level: int, key: str = "code") -> list:
     """Classify each local feature against DHIS2 units.
 
-    `remote` holds all units at the target level plus any unit at another
-    level whose code appears locally."""
-    at_level = {u.code: u for u in remote if u.level == level}
-    elsewhere = {u.code: u for u in remote if u.level != level}
+    `key` is the RemoteUnit attribute the local values hold ("code" or
+    "uid"). `remote` holds all units at the target level plus any unit at
+    another level whose identifier appears locally."""
+    at_level = {getattr(u, key): u for u in remote if u.level == level}
+    elsewhere = {getattr(u, key): u for u in remote if u.level != level}
     counts: dict = {}
     for f in local:
-        if f.code is not None:
-            counts[f.code] = counts.get(f.code, 0) + 1
+        if f.value is not None:
+            counts[f.value] = counts.get(f.value, 0) + 1
+
+    def row(value, status, fid, unit):
+        if unit is None:
+            return CompareRow(value, status, fid, None, None, None, None)
+        return CompareRow(value, status, fid, unit.uid, unit.code, unit.name, unit.level)
 
     rows = []
     for f in local:
-        if f.code is None:
-            rows.append(CompareRow(None, NO_CODE, f.fid, None, None, None))
+        if f.value is None:
+            rows.append(row(None, NO_CODE, f.fid, None))
             continue
-        unit = at_level.get(f.code) or elsewhere.get(f.code)
-        uid, name, lvl = (unit.uid, unit.name, unit.level) if unit else (None, None, None)
-        if counts[f.code] > 1:
+        unit = at_level.get(f.value) or elsewhere.get(f.value)
+        if counts[f.value] > 1:
             status = DUPLICATE_LOCAL
-        elif f.code in at_level:
+        elif f.value in at_level:
             status = MATCHED
-        elif f.code in elsewhere:
+        elif f.value in elsewhere:
             status = OTHER_LEVEL
         else:
             status = ONLY_LOCAL
-        rows.append(CompareRow(f.code, status, f.fid, uid, name, lvl))
+        rows.append(row(f.value, status, f.fid, unit))
 
-    for code in sorted(c for c in at_level if c not in counts):
-        u = at_level[code]
-        rows.append(CompareRow(code, ONLY_DHIS2, None, u.uid, u.name, u.level))
+    for value in sorted(v for v in at_level if v not in counts):
+        rows.append(row(value, ONLY_DHIS2, None, at_level[value]))
     return rows

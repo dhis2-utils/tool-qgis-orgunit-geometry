@@ -11,7 +11,7 @@ REPORT = {
 
 def test_merged_conflict_indexes():
     summary = parse_import_report(REPORT, ["A", "B", "C"])
-    assert [(r.code, r.result, r.error_code) for r in summary.rows] == [
+    assert [(r.value, r.result, r.error_code) for r in summary.rows] == [
         ("A", "conflict", "E7710"),
         ("B", "ok", None),
         ("C", "conflict", "E7710"),

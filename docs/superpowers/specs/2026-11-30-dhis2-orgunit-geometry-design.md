@@ -43,6 +43,9 @@ readable per-feature report of what failed and why.
   QGIS / GRASS tools themselves; the plugin documents the recommended chain.
 - Round-trip editing of DHIS2 geometry with change tracking.
 - Matching by name, by fuzzy logic, or through a manual matching screen.
+  (Matching by **UID** was added on 2026-11-30 at the user's request: a
+  "This field holds DHIS2: Code | UID" option, for download-fix-upload
+  round trips. The value is always resolved to a UID before upload.)
 - Supporting DHIS2 versions other than 2.43, or publishing to the QGIS plugin
   repository.
 
