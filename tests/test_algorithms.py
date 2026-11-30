@@ -181,3 +181,114 @@ def test_compare_outputs_table(provider, pat_cfg, fake):
     statuses = sorted((f["code"] or "", f["status"]) for f in table.getFeatures())
     assert statuses == [("", "no_code"), ("A", "matched"), ("C", "other_level"), ("E", "only_dhis2")]
     assert any("matched: 1" in line for line in r.log)
+
+
+# ---- Upload -------------------------------------------------------------
+
+POST_GEOM = ("POST", "/api/organisationUnits/geometry")
+SQ = "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))"
+BOWTIE = "POLYGON((0 0, 1 1, 1 0, 0 1, 0 0))"
+
+
+def ok_report(updated=1, conflicts=None):
+    return (200, {"httpStatus": "OK", "status": "OK", "response": {
+        "status": "OK" if not conflicts else "WARNING",
+        "importCount": {"imported": 0, "updated": updated, "ignored": 0, "deleted": 0},
+        "conflicts": conflicts or []}})
+
+
+def remote_abc(call):
+    if call.param("level"):
+        return 200, {"organisationUnits": [ou("uA", "A", 3), ou("uB", "B", 3)]}
+    return 200, {"organisationUnits": [ou("uC", "C", 2)]}
+
+
+def upload_params(cfg, layer, **extra):
+    params = {"DHIS2_URL": "https://x", "AUTHCFG": cfg, "INPUT": layer, "CODE_FIELD": "CODE",
+              "LEVEL": 3, "PARENT": "", "OUTPUT": "TEMPORARY_OUTPUT"}
+    params.update(extra)
+    return params
+
+
+def report_rows(r):
+    return {f["code"]: (f["result"], f["error_code"], f["message"]) for f in r.layer("OUTPUT").getFeatures()}
+
+
+def posts(fake):
+    return [c for c in fake.calls if c.method == "POST"]
+
+
+def test_upload_rejects_projected_crs_without_http(provider, pat_cfg, fake):
+    layer = memory_layer("Polygon", [("A", SQ)], crs="EPSG:32735")
+    with pytest.raises(QgsProcessingException, match="EPSG:4326"):
+        run("uploadgeometry", upload_params(pat_cfg, layer))
+    assert fake.calls == []
+
+
+def test_upload_dry_run_default_and_payload(provider, pat_cfg, fake):
+    import json
+
+    fake.responses[OU] = remote_abc
+    fake.responses[POST_GEOM] = ok_report()
+    layer = memory_layer("Polygon", [("A", SQ), ("B", BOWTIE), ("C", SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    [post] = posts(fake)
+    assert post.param("dryRun") == ["true"]
+    assert post.param("geoJsonId") == ["true"]
+    payload = json.loads(post.body)
+    assert [f["id"] for f in payload["features"]] == ["uA"]
+    rows = report_rows(r)
+    assert rows["A"][0] == "ok"
+    assert rows["B"][0] == "skipped" and rows["B"][2].startswith("invalid geometry")
+    assert rows["C"] == ("skipped", None, "other_level")
+    assert r.result["DRY_RUN"] is True
+    assert any("DRY RUN" in line for line in r.log)
+
+
+def test_upload_point_layer_skipped(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_abc
+    layer = memory_layer("Point", [("A", "POINT(1 1)"), ("B", "POINT(2 2)")])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    assert posts(fake) == []
+    assert {v[2] for v in report_rows(r).values()} == {"not a polygon"}
+
+
+def test_upload_nothing_selected_no_post(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_abc
+    layer = memory_layer("Polygon", [("A", SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer, SELECTED_ONLY=True))
+    assert posts(fake) == []
+    assert any("Nothing to upload" in line for line in r.log)
+
+
+def test_upload_maps_conflicts(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_abc
+    fake.responses[POST_GEOM] = ok_report(
+        updated=1, conflicts=[{"errorCode": "E7710", "value": "no access", "indexes": [0]}]
+    )
+    layer = memory_layer("Polygon", [("A", SQ), ("B", SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    rows = report_rows(r)
+    assert rows["A"] == ("conflict", "E7710", "no access")
+    assert rows["B"][0] == "ok"
+
+
+def test_upload_real_write_param(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_abc
+    fake.responses[POST_GEOM] = ok_report()
+    layer = memory_layer("Polygon", [("A", SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer, DRY_RUN=False))
+    assert posts(fake)[0].param("dryRun") == ["false"]
+    assert r.result["UPDATED"] == 1
+    assert any("WRITTEN" in line for line in r.log)
+
+
+def test_upload_null_geometry_skipped_not_sent(provider, pat_cfg, fake):
+    fake.responses[OU] = remote_abc
+    fake.responses[POST_GEOM] = ok_report()
+    layer = memory_layer("Polygon", [("A", None), ("B", SQ)])
+    r = run("uploadgeometry", upload_params(pat_cfg, layer))
+    import json
+
+    assert [f["id"] for f in json.loads(posts(fake)[0].body)["features"]] == ["uB"]
+    assert report_rows(r)["A"] == ("skipped", None, "null or empty geometry")
