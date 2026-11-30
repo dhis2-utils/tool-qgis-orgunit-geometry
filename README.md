@@ -96,9 +96,11 @@ GRASS is needed for simplification (Windows installers include it; Ubuntu:
 - The recommendation is in the numeric outputs (`RECOMMENDED_DECIMALS`,
   `USED_DECIMALS`, `VERTICES_IN/OUT`, `SIZE_IN_KB`, `SIZE_OUT_KB`, `SIZE_OUT_GZIP_KB`,
   `MAX_SHIFT_M`, `INVALID_OUT`, `OVERLAPS_OUT`, `GAPS_OUT` (new ones),
-  `OVERLAPS_IN`, `GAPS_IN` (already in the input), `SIMPLIFIED`) and in the `LEVELS`
-  table (one row per detail level). Per-feature problems are in the `note` column
-  of `REPORT`.
+  `OVERLAPS_IN`, `GAPS_IN` (already in the input), `TOPOLOGY_ERRORS` (pairs
+  that could not be compared), `SIMPLIFIED`) and in the `LEVELS`
+  table (one row per detail level). Per-feature problems, including which
+  features a new overlap involves, are in the `note` column of `REPORT`; join on
+  `feature_id`.
 - Then run `dhis2:comparecodes` and `dhis2:uploadgeometry` (dry run first) on `OUTPUT`.
 
 ## Recommended workflow for GIS specialists (whole-level boundary replacement)

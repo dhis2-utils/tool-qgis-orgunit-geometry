@@ -112,3 +112,64 @@ def test_small_parts_already_in_input_are_kept():
     )
     [row], _ = prepare_geometries({"t": with_crumb}, 0, 8, 0, simplify_fn=None)
     assert row.parts_out == 2
+
+
+def test_invalid_input_overlap_counted_as_existing():
+    # a bow tie (invalid) overlapping a valid neighbour: the overlap exists in the input
+    geoms = {"a": g(BOW_TIE), "b": g("POLYGON((0.5 0, 1.5 0, 1.5 1, 0.5 1, 0.5 0))")}
+    _, summary = prepare_geometries(geoms, 0, None, 0, simplify_fn=None)
+    assert summary.topology.overlaps_in == 1
+    assert summary.topology.overlaps_out_new == 0
+
+
+def test_invalid_enclosed_unit_is_not_an_existing_gap():
+    ring = {
+        "s": g("POLYGON((0 0, 3 0, 3 1, 0 1, 0 0))"),
+        "n": g("POLYGON((0 2, 3 2, 3 3, 0 3, 0 2))"),
+        "w": g("POLYGON((0 1, 1 1, 1 2, 0 2, 0 1))"),
+        "e": g("POLYGON((2 1, 3 1, 3 2, 2 2, 2 1))"),
+        # the centre square with a collapsed spike: invalid, repairs to the full square
+        "c": g("POLYGON((1 1, 2 1, 2 1.5, 2.5 1.5, 2 1.5, 2 2, 1 2, 1 1))"),
+    }
+    assert not ring["c"].isGeosValid()
+    _, summary = prepare_geometries(ring, 0, None, 0, simplify_fn=None)
+    assert summary.topology.gaps_in == 0
+
+
+def test_new_overlap_named_in_notes():
+    geoms = {"a": g("POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))"), "b": g("POLYGON((2 0, 3 0, 3 1, 2 1, 2 0))")}
+
+    def moves_b(gs, tolerance_deg):
+        out = dict(gs)
+        out["b"] = g("MULTIPOLYGON(((0.5 0, 1.5 0, 1.5 1, 0.5 1, 0.5 0)))")
+        return out
+
+    rows, summary = prepare_geometries(geoms, 50, 8, 0, simplify_fn=moves_b)
+    notes = {r.key: r.note for r in rows}
+    assert summary.topology.overlaps_out_new == 1
+    assert "new overlap with b" in notes["a"]
+    assert "new overlap with a" in notes["b"]
+
+
+def test_simplify_failure_falls_back():
+    def broken(gs, tolerance_deg):
+        raise RuntimeError("GRASS exploded")
+
+    rows, summary = prepare_geometries({"a": square15(0)}, 50, None, 0, simplify_fn=broken)
+    assert len(rows) == 1 and rows[0].valid_served_out
+    assert summary.simplified is False
+    assert any("GRASS exploded" in w for w in summary.warnings)
+
+
+def test_large_feature_is_fast():
+    import math
+    import time
+
+    n = 40000
+    pts = ", ".join(f"{math.cos(2 * math.pi * i / n):.12f} {math.sin(2 * math.pi * i / n):.12f}" for i in range(n))
+    first = pts.split(", ")[0]
+    big = g(f"POLYGON(({pts}, {first}))")
+    start = time.monotonic()
+    [row], _ = prepare_geometries({"big": big}, 0, None, 0, simplify_fn=None)
+    assert time.monotonic() - start < 10
+    assert row.valid_served_out

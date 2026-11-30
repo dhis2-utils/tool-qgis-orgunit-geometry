@@ -2,7 +2,7 @@
 
 Works on {key: QgsGeometry}; the Processing algorithm wraps it."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from qgis.core import (
@@ -23,9 +23,12 @@ from .measure import (
     metres_to_degrees,
     snapped,
 )
-from .topology import TopologyReport, compare_topology
+from .topology import TopologyBaseline, TopologyReport, compare_against, measure_topology
 
 OFF_DECIMALS = 5
+# Exact max shift (discrete Hausdorff) costs vertices_in x vertices_out; above this the shift is
+# reported as its bound (tolerance + rounding) instead, with a note.
+EXACT_SHIFT_LIMIT = 20_000_000
 # Same floor as the overlap check: smaller parts are rounding crumbs.
 MIN_PART_M2 = 1.0
 MIN_DECIMALS = 4
@@ -68,6 +71,23 @@ class PrepareSummary:
     topology: TopologyReport
     size_in: tuple
     size_out: tuple
+    warnings: list = field(default_factory=list)
+
+
+@dataclass
+class Baseline:
+    """What only depends on the input: computed once, reused for every detail level."""
+
+    originals: dict
+    valid_in: dict
+    repaired_in: dict
+    topology: TopologyBaseline
+    size_in: tuple
+    invalid_served_in: int
+
+
+class PrepareCancelled(Exception):
+    pass
 
 
 def auto_decimals(tolerance_deg: float) -> int:
@@ -144,19 +164,7 @@ def _area_calculator() -> QgsDistanceArea:
     return da
 
 
-def prepare_geometries(
-    geoms: dict,
-    tolerance_m: float,
-    decimals: Optional[int],
-    latitude: float,
-    simplify_fn: Optional[Callable] = simplify_module.simplify,
-    repair_fn: Callable = default_repair,
-) -> tuple:
-    tolerance_deg = metres_to_degrees(tolerance_m, latitude) if tolerance_m > 0 else 0.0
-    recommended = auto_decimals(tolerance_deg)
-    used = decimals if decimals is not None else recommended
-    simplifying = tolerance_m > 0 and simplify_fn is not None
-
+def measure_input(geoms: dict, repair_fn: Callable = default_repair) -> Baseline:
     originals = {k: (QgsGeometry() if _empty(v) else _normalise(v)) for k, v in geoms.items()}
     valid_in = {k: (not _empty(v) and v.isGeosValid()) for k, v in originals.items()}
     repaired_in = {}
@@ -169,12 +177,56 @@ def prepare_geometries(
             fixed = repair_fn(v)
             fixed.convertToMultiType()
             repaired_in[k] = fixed
+    return Baseline(
+        originals=originals,
+        valid_in=valid_in,
+        repaired_in=repaired_in,
+        # measured on the repaired input: GEOS cannot measure overlaps of invalid polygons
+        topology=measure_topology(repaired_in),
+        size_in=geojson_size(list(originals.values()), SERVED_DECIMALS),
+        invalid_served_in=sum(1 for v in originals.values() if not _empty(v) and not is_valid_served(v)),
+    )
 
-    simplified = simplify_fn(repaired_in, tolerance_deg) if simplifying else dict(repaired_in)
+
+def _shift_bound_m(tolerance_m: float, decimals: int) -> float:
+    # rounding moves a point at most half a grid step in x and y: 0.71 x 10^-d degrees
+    return tolerance_m + 0.71 * 10.0**-decimals * 111320.0
+
+
+def prepare_geometries(
+    geoms: dict,
+    tolerance_m: float,
+    decimals: Optional[int],
+    latitude: float,
+    simplify_fn: Optional[Callable] = simplify_module.simplify,
+    repair_fn: Callable = default_repair,
+    baseline: Optional[Baseline] = None,
+    progress: Optional[Callable] = None,
+) -> tuple:
+    """progress(fraction) is called per feature; returning False cancels (PrepareCancelled)."""
+    tolerance_deg = metres_to_degrees(tolerance_m, latitude) if tolerance_m > 0 else 0.0
+    recommended = auto_decimals(tolerance_deg)
+    used = decimals if decimals is not None else recommended
+    simplifying = tolerance_m > 0 and simplify_fn is not None
+    warnings = []
+
+    baseline = baseline or measure_input(geoms, repair_fn)
+    originals, valid_in, repaired_in = baseline.originals, baseline.valid_in, baseline.repaired_in
+
+    simplified = dict(repaired_in)
+    if simplifying:
+        try:
+            simplified = simplify_fn(repaired_in, tolerance_deg)
+        except Exception as exc:  # noqa: BLE001 - GRASS can fail on messy data
+            simplifying = False
+            warnings.append(f"Simplification failed ({exc}); the layer was rounded and repaired but not simplified.")
 
     rows, outputs = [], {}
     da = _area_calculator()
-    for key, original in originals.items():
+    total = max(1, len(originals))
+    for index, (key, original) in enumerate(originals.items()):
+        if progress is not None and progress(index / total) is False:
+            raise PrepareCancelled()
         if _empty(original):
             rows.append(PreparedFeature(key, QgsGeometry(), 0, 0, 0, 0, 0.0, 0.0, False, False, False,
                                         False, used, "no geometry"))
@@ -205,6 +257,11 @@ def prepare_geometries(
             notes.append("part lost")
         area_in = da.measureArea(original)
         area_out = da.measureArea(out) if not _empty(out) else 0.0
+        if _vertices(original) * _vertices(out) > EXACT_SHIFT_LIMIT:
+            shift = _shift_bound_m(tolerance_m if simplifying else 0.0, feature_decimals)
+            notes.append("max shift estimated (large feature)")
+        else:
+            shift = max_shift_m(original, out)
         rows.append(
             PreparedFeature(
                 key=key,
@@ -214,7 +271,7 @@ def prepare_geometries(
                 parts_in=parts_in,
                 parts_out=parts_out,
                 area_change_pct=(100.0 * (area_out - area_in) / area_in) if area_in else 0.0,
-                max_shift_m=max_shift_m(original, out),
+                max_shift_m=shift,
                 valid_in=valid_in[key],
                 valid_out=not _empty(out) and out.isGeosValid(),
                 valid_served_out=_ok(out),
@@ -224,6 +281,15 @@ def prepare_geometries(
             )
         )
         outputs[key] = out
+
+    topology = compare_against(baseline.topology, outputs)
+    by_key = {r.key: r for r in rows}
+    for a, b, m2 in topology.new_overlaps:
+        for one, other in ((a, b), (b, a)):
+            note = f"new overlap with {other} ({m2:.0f} m2)"
+            by_key[one].note = f"{by_key[one].note}; {note}" if by_key[one].note else note
+    if topology.errors:
+        warnings.append(f"{topology.errors} feature pairs could not be compared for overlaps (geometry errors).")
 
     present = [r for r in rows if r.note != "no geometry"]
     area_in_total = sum(da.measureArea(originals[r.key]) for r in present)
@@ -237,14 +303,15 @@ def prepare_geometries(
         area_change_pct=(100.0 * (area_out_total - area_in_total) / area_in_total) if area_in_total else 0.0,
         max_shift_m=max((r.max_shift_m for r in rows), default=0.0),
         invalid_in=sum(1 for r in present if not r.valid_in),
-        invalid_served_in=sum(1 for r in present if not is_valid_served(originals[r.key])),
+        invalid_served_in=baseline.invalid_served_in,
         invalid_out=sum(1 for r in present if not r.valid_served_out),
         used_decimals=used,
         recommended_decimals=recommended,
         tolerance_m=tolerance_m,
         simplified=simplifying,
-        topology=compare_topology(originals, outputs),
-        size_in=geojson_size(list(originals.values()), SERVED_DECIMALS),
+        topology=topology,
+        size_in=baseline.size_in,
         size_out=geojson_size(list(outputs.values()), used),
+        warnings=warnings,
     )
     return rows, summary

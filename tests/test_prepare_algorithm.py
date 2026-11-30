@@ -128,3 +128,16 @@ def test_grass_missing_falls_back(provider, monkeypatch):
     assert result["SIMPLIFIED"] is False
     assert out("LEVELS").featureCount() == 1
     assert any("GRASS is not available" in line for line in log)
+
+
+def test_report_identity_fields_case_insensitive(provider):
+    layer = layer_of(
+        [(["Alpha", "OU_1", 5], square15(0)), (["Beta", "OU_2", 6], square15(2))],
+        fields="field=NAME:string&field=CODE:string&field=other:integer",
+    )
+    result, out, _ = run(base(layer))
+    report = out("REPORT")
+    names = report.fields().names()
+    assert "NAME" in names and "CODE" in names and "feature_id" in names
+    assert sorted(f["CODE"] for f in report.getFeatures()) == ["OU_1", "OU_2"]
+    assert result["TOPOLOGY_ERRORS"] == 0

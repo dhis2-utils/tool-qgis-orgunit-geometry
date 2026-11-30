@@ -53,3 +53,12 @@ def test_new_gap_detected():
     report = compare_topology(filled, shrunk)
     assert report.gaps_in == 0
     assert report.gaps_out_new == 1
+
+
+def test_gap_below_one_m2_ignored():
+    ring = {"s": sq(0, 0, 3, 1), "n": sq(0, 2, 3, 1), "w": sq(0, 1, 1, 1), "e": sq(2, 1, 1, 1)}
+    # the centre is filled except a hole of 1e-6 x 1e-6 degrees (about 0.01 m2)
+    ring["c"] = QgsGeometry.fromWkt(
+        "POLYGON((1 1, 2 1, 2 2, 1 2, 1 1), (1.5 1.5, 1.500001 1.5, 1.500001 1.500001, 1.5 1.500001, 1.5 1.5))"
+    )
+    assert gaps(ring) == []

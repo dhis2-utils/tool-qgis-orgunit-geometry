@@ -7,6 +7,7 @@ from qgis.core import (
     QgsFields,
     QgsProcessing,
     QgsProcessingAlgorithm,
+    QgsProcessingException,
     QgsProcessingOutputBoolean,
     QgsProcessingOutputNumber,
     QgsProcessingParameterBoolean,
@@ -20,7 +21,7 @@ from qgis.core import (
 
 from qgis.PyQt.QtCore import QVariant
 
-from ..prepare.pipeline import prepare_geometries
+from ..prepare.pipeline import PrepareCancelled, measure_input, prepare_geometries
 from ..prepare.simplify import grass_available, simplify
 from . import common
 
@@ -45,7 +46,7 @@ NUMBER_OUTPUTS = [
     "RECOMMENDED_DECIMALS", "USED_DECIMALS", "TOLERANCE_M", "FEATURES_IN", "FEATURES_OUT",
     "VERTICES_IN", "VERTICES_OUT", "PARTS_IN", "PARTS_OUT", "AREA_CHANGE_PCT", "MAX_SHIFT_M",
     "SIZE_IN_KB", "SIZE_OUT_KB", "SIZE_OUT_GZIP_KB", "INVALID_IN", "INVALID_OUT",
-    "INVALID_SERVED_IN", "OVERLAPS_IN", "OVERLAPS_OUT", "GAPS_IN", "GAPS_OUT",
+    "INVALID_SERVED_IN", "OVERLAPS_IN", "OVERLAPS_OUT", "GAPS_IN", "GAPS_OUT", "TOPOLOGY_ERRORS",
 ]
 REPORT_METRICS = [
     ("vertices_in", "int"), ("vertices_out", "int"), ("parts_in", "int"), ("parts_out", "int"),
@@ -137,7 +138,21 @@ class PrepareGeometryAlgorithm(QgsProcessingAlgorithm):
         if tolerance_m > 0 and not has_grass:
             feedback.pushWarning(GRASS_MISSING)
 
-        rows, summary = prepare_geometries(geoms, tolerance_m, decimals, latitude, simplify_fn=simplify_fn)
+        feedback.pushInfo("Measuring the input layer")
+        baseline = measure_input(geoms)
+
+        def progress(fraction):
+            feedback.setProgress(100.0 * fraction)
+            return not feedback.isCanceled()
+
+        try:
+            rows, summary = prepare_geometries(
+                geoms, tolerance_m, decimals, latitude, simplify_fn=simplify_fn, baseline=baseline, progress=progress
+            )
+        except PrepareCancelled as exc:
+            raise QgsProcessingException("Cancelled.") from exc
+        for warning in summary.warnings:
+            feedback.pushWarning(warning)
 
         crs = QgsCoordinateReferenceSystem(TARGET_CRS)
         out_sink, out_dest = self.parameterAsSink(parameters, OUTPUT, context, layer.fields(), QgsWkbTypes.MultiPolygon, crs)
@@ -148,10 +163,12 @@ class PrepareGeometryAlgorithm(QgsProcessingAlgorithm):
             o.setGeometry(by_key[f.id()].geometry)
             out_sink.addFeature(o, QgsFeatureSink.FastInsert)
 
-        id_fields = [n for n in ("uid", "code", "name") if n in layer.fields().names()]
-        if not id_fields:
-            id_fields = [fd.name() for fd in layer.fields() if fd.type() == QVariant.String][:1]
+        names = layer.fields().names()
+        id_fields = [n for n in names if n.lower() in ("uid", "code", "name")]
+        first_text = [fd.name() for fd in layer.fields() if fd.type() == QVariant.String][:1]
+        id_fields += [n for n in first_text if n not in id_fields]
         report_fields = QgsFields()
+        report_fields.append(common.field("feature_id", "int"))
         for n in id_fields:
             report_fields.append(layer.fields().field(n))
         for n, kind in REPORT_METRICS:
@@ -163,7 +180,7 @@ class PrepareGeometryAlgorithm(QgsProcessingAlgorithm):
             r = by_key[f.id()]
             row = QgsFeature(report_fields)
             row.setAttributes(
-                [f[n] for n in id_fields]
+                [f.id()] + [f[n] for n in id_fields]
                 + [r.vertices_in, r.vertices_out, r.parts_in, r.parts_out, round(r.area_change_pct, 4),
                    round(r.max_shift_m, 1), r.valid_in, r.valid_out, r.valid_served_out, r.repaired,
                    r.decimals, r.note]
@@ -188,7 +205,12 @@ class PrepareGeometryAlgorithm(QgsProcessingAlgorithm):
                 if feedback.isCanceled():
                     break
                 chosen = name == level_name
-                s = summary if chosen else prepare_geometries(geoms, tol, None, latitude, simplify_fn=simplify_fn)[1]
+                try:
+                    s = summary if chosen else prepare_geometries(
+                        geoms, tol, None, latitude, simplify_fn=simplify_fn, baseline=baseline, progress=progress
+                    )[1]
+                except PrepareCancelled as exc:
+                    raise QgsProcessingException("Cancelled.") from exc
                 row = QgsFeature(level_fields)
                 row.setAttributes([
                     name, tol, s.used_decimals, s.vertices_out, _kb(s.size_out[0]), _kb(s.size_out[1]),
@@ -210,7 +232,8 @@ class PrepareGeometryAlgorithm(QgsProcessingAlgorithm):
             "SIZE_OUT_GZIP_KB": _kb(summary.size_out[1]), "INVALID_IN": summary.invalid_in,
             "INVALID_OUT": summary.invalid_out, "INVALID_SERVED_IN": summary.invalid_served_in,
             "OVERLAPS_IN": t.overlaps_in, "OVERLAPS_OUT": t.overlaps_out_new,
-            "GAPS_IN": t.gaps_in, "GAPS_OUT": t.gaps_out_new, "SIMPLIFIED": summary.simplified,
+            "GAPS_IN": t.gaps_in, "GAPS_OUT": t.gaps_out_new, "TOPOLOGY_ERRORS": t.errors,
+            "SIMPLIFIED": summary.simplified,
         })
         feedback.pushInfo(
             f"{level_name}: {summary.vertices_in:,} → {summary.vertices_out:,} points, download about "
