@@ -185,12 +185,14 @@ counts in the log.
 Steps:
 1. Run the same comparison as Algorithm 2 internally. Only `matched` features
    are sent; everything else is reported locally and skipped.
-2. Local checks on each matched feature, reported and skipped on failure:
-   geometry not null/empty, `isGeosValid()`, geometry type is the expected
-   family for the target (polygon/multipolygon for boundaries).
-3. Reproject to EPSG:4326 with the project's transform context. Write
-   coordinates with sensible precision (6 decimals by default; builder may
+2. Reproject to EPSG:4326 with the project's transform context and round
+   coordinates to the output precision (6 decimals by default; builder may
    make it a parameter).
+3. Local checks on each matched feature **on the geometry exactly as it will
+   be sent** (after step 2, since reprojection and rounding can make a valid
+   polygon invalid), reported and skipped on failure: geometry not
+   null/empty, `isGeosValid()`, geometry type is the expected family for the
+   target (polygon/multipolygon for boundaries).
 4. Build a FeatureCollection: feature `id` = the resolved DHIS2 UID,
    `properties` = the code (as a string, for readability only), plus the
    geometry. Never emit a null geometry. Promote everything to MultiPolygon or keep
@@ -201,9 +203,17 @@ Steps:
    many units were updated.
 
 Recommended workflow, documented in the README (not enforced):
-load shapefile → Fix geometries → topology-preserving simplification (GRASS
+Download org units (reference layer with `uid` + `code`) → load shapefile
+(any CRS) → reduce precision (Snap to grid / Round coordinates) → Fix
+geometries and topology → topology-preserving simplification (GRASS
 `v.generalize` or mapshaper; not per-feature Simplify, which opens gaps along
 shared borders) → Check validity → Compare codes → Upload (dry run) → Upload.
+Precision reduction goes before the topology fixes because rounding can
+re-break repaired geometry.
+
+No manual join of the reference layer to the shapefile is needed: Compare and
+Upload resolve code → UID themselves. Users may still join (on `code`, or join
+Compare's output table on `code`) for QA and side-by-side review.
 
 ## Left to the builder
 
