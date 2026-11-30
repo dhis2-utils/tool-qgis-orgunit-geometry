@@ -1,7 +1,7 @@
 # Prepare geometry for upload (design)
 
 Date: 2026-11-30
-Status: draft for review
+Status: draft for approval
 Builds on: `2026-11-30-dhis2-orgunit-geometry-design.md` (the plugin and its three tools)
 
 ## Intent
@@ -57,6 +57,11 @@ and uploads it without other GIS steps.
 - Changing Upload's behaviour beyond goal 8. Upload still sends geometry unchanged.
 - Calling mapshaper or other external tools.
 - Supporting QGIS without GRASS for simplification (see fallback).
+- Partial runs. The tool always prepares the **whole input layer** (user decision: simplifying
+  borders consistently needs both sides in the run, and the main use is replacing a whole level).
+  There is no "selected features only" option. Targeted fixes (like the Dema/Sittia/BMC edit)
+  use Detail = Off (round and repair only, no simplification, so no seams beyond a few m² of
+  rounding) and then Upload's existing "selected features only".
 
 ## Anti-goals (a failure even if it "works")
 
@@ -126,7 +131,6 @@ Parameters:
 | parameter | type | default | notes |
 |---|---|---|---|
 | `INPUT` | polygon vector layer | | any CRS |
-| `SELECTED_ONLY` | bool | false | |
 | `DETAIL` | enum: Off, Light (~20 m), Standard (~50 m), Strong (~100 m), Custom | **Off** | detail level for simplification |
 | `CUSTOM_TOLERANCE_M` | number, metres | 50 | used only when `DETAIL` = Custom |
 | `DECIMALS` | enum: Auto, 4, 5, 6, 7, 8 | **Auto** | |
@@ -147,19 +151,31 @@ Numeric outputs (for AI agents and models): `RECOMMENDED_DECIMALS`, `USED_DECIMA
    digits and could break topology).
 1. **Measure the input**: features, parts, vertices, maximum decimals, estimated GeoJSON size at
    8 decimals (raw and gzip), invalid (GEOS), invalid after 8-decimal rounding, overlaps and
-   gaps between features.
+   gaps between features (the input baseline).
+   1b. **Repair the input** with Fix geometries (Structure) when any feature is invalid, before
+   simplification: GRASS handles invalid rings badly (missing or duplicated areas after the
+   dissolve). *(Planner's call.)* The report keeps `valid_in` from the raw input.
 2. **Simplify** (when `DETAIL` is not Off): add a key field, run `grass:v.generalize` (douglas)
    with the forced settings above and the tolerance converted to degrees, dissolve on the key
    to restore the features, restore the original fields. Check: same features, same number of
    parts (unless a part collapsed: then report it), area change per feature.
-3. **Decimals**: Auto picks the smallest d in 4..8 such that 10^-d ≤ tolerance / 10 (Off: aim
-   for ~1 m, d = 5), then tests it (steps 4-5); if any feature ends up invalid after repair, or
-   needs more than its share of repair, try d + 1, up to 8. A fixed value skips the search.
-   **Snap to grid** 10^-d.
+3. **Decimals**: one value for the whole layer. Auto picks the smallest d in 4..8 such that
+   10^-d ≤ tolerance / 10 (Off: aim for ~1 m, d = 5); a fixed value is used as given.
+   **Snap to grid** 10^-d. *(Planner's call:)* a feature that is still invalid after step 4, or
+   invalid after 8-decimal rounding, is re-done on its own with d + 1, d + 2 … up to 8; the
+   report names it and its decimals (`USED_DECIMALS` stays the layer value). A feature still
+   invalid at 8 is written but flagged (`valid_served_out` = false, `note`); Upload's 8-decimal
+   check then skips it, so it never reaches DHIS2. No feature is left out of `OUTPUT`.
 4. **Repair**: Fix geometries (Structure).
 5. **Check the output**: valid (GEOS), valid after 8-decimal rounding, parts and area against
    the input, overlaps (≥ 1 m², the same rule as the DHIS2 integrity check
    `orgunits_overlapping_polygons`) and gaps between features, max shift from the input.
+   *(Planner's call:)* overlaps and gaps are reported as **new** ones (created by the
+   preparation: present in the output, absent from the input baseline) and separately as
+   **existing** ones (already in the input). A gap is a hole in the union of all features; holes
+   that already exist in the input (lakes, enclaves, land outside every unit) are therefore
+   existing, not new. `OVERLAPS_OUT` and `GAPS_OUT` count new ones; add `OVERLAPS_IN` and
+   `GAPS_IN` for the baseline.
 6. **Write** `OUTPUT`, `REPORT`, `LEVELS` and the numeric outputs. Log a short summary in plain
    language, e.g. "Standard (~50 m): 63,051 → 17,410 points, download about 336 → 86 KB
    (gzip), 5 decimals, 0 invalid, 0 overlaps, 0 gaps, largest shift 56 m."
@@ -209,7 +225,10 @@ DHIS2 rounds it to 8 decimals: run Prepare geometry for upload".
 - How the decimal search counts "needs more than its share of repair" (or drop that criterion
   if validity alone is enough).
 - Exact field names and the plain-language log text.
-- Tests: unit tests in the qgis/qgis:3.44 image (it includes GRASS), using small fixtures for
-  each trap (an island below 0.0001 sq deg, a polygon that snapping makes invalid, a polygon
-  valid at full precision and invalid at 8 decimals, shared-border neighbours) plus a test on a
-  real-sized layer.
+- Tests: unit tests in the qgis/qgis:3.44 image (it includes GRASS and `grass:v.generalize`,
+  verified), using small synthetic fixtures for each trap (an island below 0.0001 sq deg, a
+  polygon that snapping makes invalid, a polygon valid at full precision and invalid at 8
+  decimals, shared-border neighbours, an invalid input polygon). *(Planner's call:)* the
+  real-sized test reuses the existing integration setup (the Sierra Leone demo level 3 from a
+  disposable DHIS2 2.43, downloaded by the test). GADM is not committed (its licence does not
+  allow redistribution).
