@@ -26,6 +26,8 @@ from .measure import (
 from .topology import TopologyReport, compare_topology
 
 OFF_DECIMALS = 5
+# Same floor as the overlap check: smaller parts are rounding crumbs.
+MIN_PART_M2 = 1.0
 MIN_DECIMALS = 4
 
 
@@ -120,6 +122,21 @@ def _round_and_repair(geom: QgsGeometry, decimals: int, repair_fn: Callable) -> 
     return out, repaired
 
 
+def _small_parts(geom, da) -> int:
+    return 0 if _empty(geom) else sum(1 for p in geom.constParts() if da.measureArea(QgsGeometry(p.clone())) < MIN_PART_M2)
+
+
+def _without_crumbs(geom: QgsGeometry, da) -> tuple:
+    """Drop parts under MIN_PART_M2 (keeping at least one part); returns (geometry, removed)."""
+    parts = [QgsGeometry(p.clone()) for p in geom.constParts()]
+    keep = [p for p in parts if da.measureArea(p) >= MIN_PART_M2]
+    if not keep or len(keep) == len(parts):
+        return geom, 0
+    out = QgsGeometry.collectGeometry(keep)
+    out.convertToMultiType()
+    return out, len(parts) - len(keep)
+
+
 def _area_calculator() -> QgsDistanceArea:
     da = QgsDistanceArea()
     da.setSourceCrs(QgsCoordinateReferenceSystem("EPSG:4326"), QgsCoordinateTransformContext())
@@ -174,6 +191,11 @@ def prepare_geometries(
             feature_decimals += 1
             out, again = _round_and_repair(source, feature_decimals, repair_fn)
             repaired = repaired or again
+        if _small_parts(original, da) == 0:
+            out, removed = _without_crumbs(out, da)
+            if removed:
+                plural = "s" if removed > 1 else ""
+                notes.append(f"removed {removed} part{plural} smaller than 1 m2 created by the preparation")
         if feature_decimals != used and _ok(out):
             notes.append(f"decimals raised to {feature_decimals}")
         if not _ok(out):

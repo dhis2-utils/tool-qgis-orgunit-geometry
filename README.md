@@ -7,8 +7,9 @@ cleaned QGIS layer, matched by org unit **code** or **UID**.
 - DHIS2 **2.43** only
 - Authentication: a DHIS2 **personal access token** (PAT) only
 
-The plugin **never changes your geometry**. It does not reproject, round,
-simplify or repair. What you upload is exactly what is in your layer.
+*Upload geometry* **never changes your geometry**: what you upload is exactly
+what is in your layer. To get a layer ready, use *Prepare geometry for upload*,
+which writes a prepared **copy** and never changes your layer.
 
 ## Install
 
@@ -32,6 +33,7 @@ simplify or repair. What you upload is exactly what is in your layer.
 
 | Tool | What it does |
 |---|---|
+| **Prepare geometry for upload** | Prepares a whole boundary layer: reprojects to EPSG:4326, repairs invalid polygons, optionally simplifies with shared borders kept shared, rounds to the recommended decimals, and checks that every polygon stays valid when DHIS2 serves it. Writes a prepared copy, a per-feature report and a table comparing detail levels. No DHIS2 connection needed. |
 | **Download org units** | Current DHIS2 geometry for one level (optionally under parent org unit UIDs, which must exist and sit above that level), in EPSG:4326, with `uid`, `code`, `name`, `level`, `parent`, `has_geometry`. Points go to a separate output. |
 | **Compare codes** | Matches a field of your layer against DHIS2 at that level. Set *Layer field to match on* and *This field holds DHIS2* (`Code` or `UID`). Status per row: `matched`, `only_local`, `other_level`, `duplicate_local`, `no_code`, `only_dhis2`. |
 | **Upload geometry** | Sends the geometry of `matched` features with a valid polygon. **Dry run is on by default** and sends nothing: the plugin checks codes, geometry and your update access itself, because DHIS2 2.43's own dry run writes data. Untick it to write. Returns a report per code (`would_update`, `no_access`, `skipped`, `ok`, `conflict` with DHIS2 error codes E7705-E7712, or `unknown` if the import failed as a whole). |
@@ -50,7 +52,56 @@ another level (`other_level`) is never uploaded. Org units without a matching
 feature keep their current geometry. The tools never create, rename, move or
 delete org units, and never clear a geometry.
 
-## Recommended workflow (whole-level boundary replacement)
+## Preparing boundaries (recommended for most users)
+
+The simplest path, with no other GIS steps:
+
+1. **Prepare geometry for upload** on the whole layer (all units of the level).
+2. Read the log line and the *Detail levels compared* table; pick a detail level.
+3. **Compare codes**, then **Upload geometry** with dry run on, then for real.
+
+**Detail level** (simplification; shared borders stay shared):
+
+| level | points move at most | measured on Sierra Leone chiefdoms (GADM 4.1) |
+|---|---|---|
+| Off (default) | ~1 m (rounding only) | 63k points, ~249 KB download (gzip) |
+| Light | ~20 m | ~36k points, ~162 KB |
+| Standard | ~50 m | ~17k points, ~86 KB |
+| Strong | ~100 m | ~11k points, ~57 KB |
+
+For choropleth maps at district or chiefdom scale, *Standard* is invisible on
+the map and cuts the download by about two thirds. Climate rasters
+(5-30 km pixels) are far coarser than any of these levels.
+
+**Decimals** are set automatically to match the detail level: the rounding step
+(10^-d degrees) is at most a tenth of the tolerance, usually 5 decimals (~1 m).
+More digits add download size, not accuracy, and DHIS2 serves at most 8.
+
+Always prepare the **whole level**: a border is only simplified consistently when
+both sides are in the run. For a targeted fix of a few units, use detail level
+*Off* (rounding and repair only) and Upload's *Selected features only*.
+
+The report flags anything that needs a look: features still invalid (Upload will
+skip them), parts lost, and overlaps or gaps the preparation created (existing
+ones in your data are reported separately).
+
+GRASS is needed for simplification (Windows installers include it; Ubuntu:
+`qgis-plugin-grass`). Without it, the tool still rounds, repairs and checks.
+
+## For AI agents
+
+- Tool id: `dhis2:preparegeometry`. Parameters: `INPUT`, `DETAIL` (0 Off, 1 Light,
+  2 Standard, 3 Strong, 4 Custom), `CUSTOM_TOLERANCE_M`, `DECIMALS` (0 Auto, 1-5 for
+  4-8), `COMPARE_LEVELS`, `OUTPUT`, `REPORT`, `LEVELS`.
+- The recommendation is in the numeric outputs (`RECOMMENDED_DECIMALS`,
+  `USED_DECIMALS`, `VERTICES_IN/OUT`, `SIZE_IN_KB`, `SIZE_OUT_KB`, `SIZE_OUT_GZIP_KB`,
+  `MAX_SHIFT_M`, `INVALID_OUT`, `OVERLAPS_OUT`, `GAPS_OUT` (new ones),
+  `OVERLAPS_IN`, `GAPS_IN` (already in the input), `SIMPLIFIED`) and in the `LEVELS`
+  table (one row per detail level). Per-feature problems are in the `note` column
+  of `REPORT`.
+- Then run `dhis2:comparecodes` and `dhis2:uploadgeometry` (dry run first) on `OUTPUT`.
+
+## Recommended workflow for GIS specialists (whole-level boundary replacement)
 
 1. **Download org units** for the target level: a reference layer with `uid`
    and `code`.

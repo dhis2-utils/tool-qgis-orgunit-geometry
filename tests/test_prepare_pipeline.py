@@ -90,3 +90,25 @@ def test_part_lost_reported():
     assert "part lost" in row.note
     assert summary.parts_out == summary.parts_in - 1
     assert summary.simplified is True
+
+
+def test_crumb_parts_created_by_preparation_are_removed():
+    square = g("MULTIPOLYGON(((0 0, 1 0, 1 1, 0 1, 0 0)))")
+
+    def adds_crumb(geoms, tolerance_deg):
+        # a 0.000003 x 0.000003 degree part (about 0.1 m2), like the one GRASS left next to BMC
+        crumb = "((5 5, 5.000003 5, 5.000003 5.000003, 5 5.000003, 5 5))"
+        return {k: g(f"MULTIPOLYGON(((0 0, 1 0, 1 1, 0 1, 0 0)), {crumb})") for k in geoms}
+
+    [row], summary = prepare_geometries({"t": square}, 50, 8, 0, simplify_fn=adds_crumb)
+    assert row.parts_out == 1
+    assert "removed 1 part smaller than 1 m2 created by the preparation" in row.note
+    assert summary.parts_out == summary.parts_in
+
+
+def test_small_parts_already_in_input_are_kept():
+    with_crumb = g(
+        "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 1, 0 0)), ((5 5, 5.000003 5, 5.000003 5.000003, 5 5.000003, 5 5)))"
+    )
+    [row], _ = prepare_geometries({"t": with_crumb}, 0, 8, 0, simplify_fn=None)
+    assert row.parts_out == 2

@@ -120,3 +120,28 @@ def test_download_compare_dry_run_and_write(setup):
     assert result["UPDATED"] == 1
     [updated] = list(download(cfg, parent=target["parent"]).getFeatures(request))
     assert updated.geometry().area() > before_area
+
+
+def test_prepare_standard_then_dry_run(setup):
+    """Read-only: prepare the downloaded level at Standard detail, then dry-run the upload."""
+    cfg = setup
+    polys = download(cfg)
+    result, layer = run(
+        "preparegeometry",
+        {"INPUT": polys, "DETAIL": 2, "OUTPUT": "TEMPORARY_OUTPUT", "REPORT": "TEMPORARY_OUTPUT",
+         "LEVELS": "TEMPORARY_OUTPUT"},
+    )
+    assert result["FEATURES_OUT"] == result["FEATURES_IN"]
+    assert result["PARTS_OUT"] == result["PARTS_IN"]
+    assert result["INVALID_OUT"] == 0
+    assert result["OVERLAPS_OUT"] == 0
+    assert result["GAPS_OUT"] == 0
+    assert result["VERTICES_OUT"] < result["VERTICES_IN"]
+    prepared = layer("OUTPUT")
+
+    dry, report = run(
+        "uploadgeometry",
+        {"DHIS2_URL": URL, "AUTHCFG": cfg, "INPUT": prepared, "MATCH_FIELD": "uid", "MATCH_BY": 1, "LEVEL": LEVEL,
+         "PARENT": "", "SELECTED_ONLY": False, "DRY_RUN": True, "OUTPUT": "TEMPORARY_OUTPUT"},
+    )
+    assert {f["result"] for f in report("OUTPUT").getFeatures()} == {"would_update"}
