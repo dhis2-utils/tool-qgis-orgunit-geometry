@@ -79,7 +79,7 @@ def scope(alg, parameters, context, client):
 
 
 def field(name: str, kind: str) -> QgsField:
-    types = {"str": QMetaType.QString, "int": QMetaType.Int, "bool": QMetaType.Bool}
+    types = {"str": QMetaType.QString, "int": QMetaType.Int, "bool": QMetaType.Bool, "double": QMetaType.Double}
     return QgsField(name, types[kind])
 
 
