@@ -2,10 +2,14 @@
 name=DHIS2 Org Unit Geometry
 qgisMinimumVersion=3.44
 description=Download, compare and upload DHIS2 organisation unit geometry.
-about=Processing tools to replace the geometry of DHIS2 organisation units from a cleaned QGIS layer, matched by org unit code. Requires DHIS2 2.43 and a DHIS2 personal access token.
+about=Processing tools to prepare, compare and replace the geometry of DHIS2 organisation units from a QGIS boundary layer, matched by org unit code or UID. Uploads are dry-run first and never send invalid or empty polygons. Requires DHIS2 2.43 and a DHIS2 personal access token.
 version=0.1.0
-author=DHIS2 core team
+author=DHIS2
 email=noreply@dhis2.org
-repository=https://github.com/dhis2
+repository=https://github.com/dhis2-utils/tool-qgis-orgunit-geometry
+tracker=https://github.com/dhis2-utils/tool-qgis-orgunit-geometry/issues
+homepage=https://github.com/dhis2-utils/tool-qgis-orgunit-geometry
+tags=dhis2,boundaries,organisation units,health,topology
+license=BSD-3-Clause
 hasProcessingProvider=yes
 experimental=True

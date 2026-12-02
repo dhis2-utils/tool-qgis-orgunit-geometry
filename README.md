@@ -1,10 +1,22 @@
 # DHIS2 Org Unit Geometry (QGIS plugin)
 
+> ![Maturity: Experimental](https://img.shields.io/badge/maturity-Experimental-orange)  
+> Intended use: preparing and replacing organisation unit boundaries in DHIS2 from QGIS.  
+> Maintainers: HISP Centre implementation team.
+>
+> **WARNING**  
+> This plugin is intended for system administrators and GIS specialists, not end users. It writes
+> organisation unit geometry and has not been through the same testing as the DHIS2 core apps.
+> Use it with care: always run the dry run first, and test on a development copy of your instance
+> before changing production.
+
 Processing tools to replace the geometry of DHIS2 organisation units from a
 cleaned QGIS layer, matched by org unit **code** or **UID**.
 
+## Supported versions
+
 - QGIS **3.44 LTR** or newer
-- DHIS2 **2.43** only
+- DHIS2 **2.43** only (verified against 2.43, November 2026)
 - Authentication: a DHIS2 **personal access token** (PAT) only
 
 *Upload geometry* **never changes your geometry**: what you upload is exactly
@@ -13,7 +25,9 @@ which writes a prepared **copy** and never changes your layer.
 
 ## Install
 
-1. `scripts/package.sh` builds `dist/dhis2_geometry-<version>.zip`.
+1. Download `dhis2_geometry-<version>.zip` from the
+   [releases](https://github.com/dhis2-utils/tool-qgis-orgunit-geometry/releases), or build it
+   yourself with `scripts/package.sh` (writes `dist/dhis2_geometry-<version>.zip`).
 2. In QGIS: *Plugins → Manage and Install Plugins → Install from ZIP*.
 3. The tools appear in the Processing Toolbox under **DHIS2**.
 
@@ -88,6 +102,12 @@ ones in your data are reported separately).
 GRASS is needed for simplification (Windows installers include it; Ubuntu:
 `qgis-plugin-grass`). Without it, the tool still rounds, repairs and checks.
 
+## Worked example
+
+[docs/walkthrough](docs/walkthrough/2026-11-30-sierra-leone-notes.md) follows a full session on
+the Sierra Leone demo database: replacing chiefdom boundaries with GADM 4.1, fixing stacked
+polygons, and how simplification and decimals affect download size.
+
 ## For AI agents
 
 - Tool id: `dhis2:preparegeometry`. Parameters: `INPUT`, `DETAIL` (0 Off, 1 Light,
@@ -139,3 +159,11 @@ DHIS2_URL=http://127.0.0.1:8243 DHIS2_PAT=d2p_... scripts/test.sh -m integration
 The integration test writes one org unit geometry: use a disposable DHIS2
 2.43 only (for example `dhis2/core:2.43.x` with the Sierra Leone demo
 database), never a shared or production server.
+
+Releases: bump `version=` in `dhis2_geometry/metadata.txt`, add a matching section to
+`CHANGELOG.md`, then push a tag `v<version>`. The release workflow builds the zip and
+attaches it to a GitHub release with the changelog section as notes.
+
+## License
+
+BSD 3-Clause, see [LICENSE](LICENSE). © Copyright University of Oslo 2026

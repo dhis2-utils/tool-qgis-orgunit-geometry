@@ -1,0 +1,56 @@
+name: Release
+
+on:
+    push:
+        tags:
+            - 'v*.*.*'
+
+permissions:
+    contents: write
+
+jobs:
+    release:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+            # Warn, never fail: a wrong release can be deleted and recreated, but a
+            # protected tag cannot be moved, so exiting here would burn the version.
+            - name: Check tag against metadata.txt version
+              run: |
+                  VERSION=$(sed -n 's/^version=//p' dhis2_geometry/metadata.txt)
+                  TAG="${GITHUB_REF_NAME#v}"
+                  if [ "$VERSION" != "$TAG" ]; then
+                    echo "::warning::Tag $GITHUB_REF_NAME does not match metadata.txt version $VERSION; the attached zip will carry $VERSION"
+                  fi
+
+            - name: Unit tests (QGIS 3.44 Docker image)
+              run: scripts/test.sh -q
+
+            - name: Package
+              run: scripts/package.sh
+
+            - name: Extract changelog section
+              # A missing changelog section must not fail the job: that would burn
+              # the version number. Warn and fall back to a generic note instead.
+              run: |
+                  VERSION="${GITHUB_REF_NAME#v}"
+                  awk -v ver="$VERSION" '
+                    BEGIN { pat = ver; gsub(/\./, "\\.", pat) }
+                    $0 ~ "^## \\[?" pat "\\]?([^0-9]|$)" { found = 1; next }
+                    found && /^## / { exit }
+                    found { print }
+                  ' CHANGELOG.md > release-notes.md
+                  if [ ! -s release-notes.md ]; then
+                    echo "::warning::No CHANGELOG.md section for $VERSION; using a generic note"
+                    echo "Release $GITHUB_REF_NAME" > release-notes.md
+                  fi
+
+            - name: Create GitHub release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  gh release create "$GITHUB_REF_NAME" \
+                    --title "$GITHUB_REF_NAME" \
+                    --notes-file release-notes.md \
+                    dist/*.zip

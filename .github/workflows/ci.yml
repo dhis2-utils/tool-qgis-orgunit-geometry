@@ -1,0 +1,26 @@
+name: CI
+
+on:
+    pull_request:
+    push:
+        branches:
+            - main
+
+jobs:
+    verify:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+            - name: Unit tests (QGIS 3.44 Docker image)
+              # Integration tests are deselected by pytest.ini; they need a disposable DHIS2.
+              run: scripts/test.sh -q
+
+            - name: Package
+              run: scripts/package.sh
+
+            - name: Upload plugin zip
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+              with:
+                  name: plugin-zip
+                  path: dist/*.zip
